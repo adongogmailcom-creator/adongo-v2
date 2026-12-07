@@ -1,0 +1,1284 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { supabase } from '@/lib/supabase';
+import DashboardNav from '@/components/DashboardNav';
+import {
+  Video,
+  Megaphone,
+  CheckSquare,
+  Building2,
+  Users,
+  Activity,
+  Globe,
+  AlertTriangle,
+  MessageCircle,
+  Ban,
+  Trash2,
+  Check,
+  X,
+  Loader2,
+  PlayCircle,
+  PauseCircle,
+  MapPin,
+  Crosshair,
+  ChevronDown,
+  ChevronUp,
+  KeyRound,
+  Copy,
+} from 'lucide-react';
+
+export default function AdminDashboardPage() {
+  const router = useRouter();
+  const [authChecking, setAuthChecking] = useState(true);
+  const [activeTab, setActiveTab] = useState('approvals'); // add_video | campaigns | approvals | franchises | clients | monitoring
+  const [approvalSubTab, setApprovalSubTab] = useState('new_franchise'); // new_franchise | device_expansion | area_expansion
+  const [cityFilter, setCityFilter] = useState('ALL_INDIA');
+  const [dateFilter, setDateFilter] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState({ type: '', text: '' });
+
+  // Data states
+  const [profiles, setProfiles] = useState([]);
+  const [expansionRequests, setExpansionRequests] = useState([]);
+  const [devices, setDevices] = useState([]);
+  const [videos, setVideos] = useState([]);
+  const [campaigns, setCampaigns] = useState([]);
+  const [playLogs, setPlayLogs] = useState([]);
+
+  // Edit values for Approvals before approving
+  const [editMap, setEditMap] = useState({});
+
+  // Selected Client Modal (View Login ID & Password)
+  const [selectedClient, setSelectedClient] = useState(null);
+
+  // Add Video Form (Geo-Fence Radius is Optional)
+  const [videoForm, setVideoForm] = useState({
+    shop_owner_name: '',
+    shop_name: '',
+    shop_category: 'National / Direct',
+    city: 'All India',
+    email: '',
+    mobile: '',
+    video_url: '',
+    duration_sec: 15,
+    package_days: 7,
+    geo_lat: 23.1765,
+    geo_lng: 75.7885,
+    geo_radius_meters: '',
+  });
+  const [videoFile, setVideoFile] = useState(null);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [showVideoList, setShowVideoList] = useState(false);
+
+  // Campaign Publish Form
+  const [campForm, setCampForm] = useState({
+    video_id: '',
+    target_scope: 'all_india', // all_india | city_wide
+    city: '',
+  });
+
+  const loadAllData = useCallback(async () => {
+    setLoading(true);
+    const [pRes, eRes, dRes, vRes, cRes, lRes] = await Promise.all([
+      supabase.from('profiles').select('*').order('created_at', { ascending: false }),
+      supabase.from('expansion_requests').select('*').order('created_at', { ascending: false }),
+      supabase.from('devices').select('*'),
+      supabase.from('videos').select('*').order('created_at', { ascending: false }),
+      supabase.from('campaigns').select('*').order('created_at', { ascending: false }),
+      supabase.from('ad_play_logs').select('*').order('played_at', { ascending: false }).limit(100),
+    ]);
+
+    if (pRes.data) setProfiles(pRes.data);
+    if (eRes.data) setExpansionRequests(eRes.data);
+    if (dRes.data) setDevices(dRes.data);
+    if (vRes.data) setVideos(vRes.data);
+    if (cRes.data) setCampaigns(cRes.data);
+    if (lRes.data) setPlayLogs(lRes.data);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const checkAdmin = async () => {
+      const { data } = await supabase.auth.getUser();
+      if (!data?.user) {
+        router.push('/admin-login');
+        return;
+      }
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', data.user.id)
+        .single();
+
+      if (!prof || prof.role !== 'admin') {
+        await supabase.auth.signOut();
+        router.push('/admin-login');
+        return;
+      }
+      setAuthChecking(false);
+      loadAllData();
+    };
+    checkAdmin();
+  }, [router, loadAllData]);
+
+  // Unique Cities for Global Filter (All India / City-Wise ONLY)
+  const uniqueCities = Array.from(
+    new Set(profiles.map((p) => p.city).filter(Boolean))
+  ).sort();
+
+  const matchesCity = (city) =>
+    cityFilter === 'ALL_INDIA' ||
+    (city && city.toLowerCase() === cityFilter.toLowerCase());
+
+  // Filtered Lists
+  const pendingFranchises = profiles.filter(
+    (p) => p.role === 'franchise' && p.status === 'pending' && matchesCity(p.city)
+  );
+  const allFranchises = profiles.filter(
+    (p) => p.role === 'franchise' && p.status !== 'pending' && matchesCity(p.city)
+  );
+  const allClients = profiles.filter(
+    (p) => p.role === 'client' && matchesCity(p.city)
+  );
+  const filteredDevices = devices.filter((d) => matchesCity(d.city));
+  const filteredVideos = videos.filter((v) =>
+    cityFilter === 'ALL_INDIA' ? true : matchesCity(v.city) || v.city === 'All India'
+  );
+  const filteredPlayLogs = playLogs.filter((l) => {
+    const cityOk = matchesCity(l.city);
+    const dateOk = !dateFilter || (l.played_at && l.played_at.startsWith(dateFilter));
+    return cityOk && dateOk;
+  });
+
+  // 2-Day Package Expiry Alert
+  const expiringSoonVideos = filteredVideos.filter((v) => {
+    if (!v.expires_at) return false;
+    const diffDays = (new Date(v.expires_at) - new Date()) / (1000 * 60 * 60 * 24);
+    return diffDays >= 0 && diffDays <= 2;
+  });
+
+  // Helper: Get Browser GPS for Geo-Fence Pin
+  const handleUseCurrentGps = () => {
+    if (!navigator.geolocation) {
+      setMsg({ type: 'error', text: 'GPS is not supported in this browser.' });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setVideoForm((prev) => ({
+          ...prev,
+          geo_lat: Number(pos.coords.latitude.toFixed(6)),
+          geo_lng: Number(pos.coords.longitude.toFixed(6)),
+        }));
+        setMsg({ type: 'success', text: 'Current GPS coordinates pinned.' });
+      },
+      () => {
+        setMsg({ type: 'error', text: 'Unable to fetch GPS. Please enter coordinates manually.' });
+      }
+    );
+  };
+
+  // Actions: Approve / Reject New Franchise
+  const handleFranchiseApproval = async (prof, decision) => {
+    const edited = editMap[prof.id] || {};
+    const approvedDevices = Number(edited.devices ?? prof.requested_devices) || 1;
+    const approvedKm = Number(edited.km ?? prof.requested_km) || 5;
+
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        status: decision,
+        approved_devices: decision === 'approved' ? approvedDevices : 0,
+        approved_km: decision === 'approved' ? approvedKm : 0,
+      })
+      .eq('id', prof.id);
+
+    if (error) {
+      setMsg({ type: 'error', text: error.message });
+    } else {
+      setMsg({ type: 'success', text: `Franchise ${prof.full_name} marked as ${decision}.` });
+      loadAllData();
+    }
+  };
+
+  // Actions: Device / Area Expansion Approval
+  const handleExpansionApproval = async (req, decision) => {
+    const newVal = Number(editMap[req.id]?.val ?? req.requested_value) || 0;
+    const { error } = await supabase
+      .from('expansion_requests')
+      .update({ status: decision, requested_value: newVal })
+      .eq('id', req.id);
+
+    if (!error && decision === 'approved') {
+      const targetFranchise = profiles.find((p) => p.id === req.franchise_id);
+      if (targetFranchise) {
+        const updateField =
+          req.request_type === 'device'
+            ? { approved_devices: (targetFranchise.approved_devices || 0) + newVal }
+            : { approved_km: (Number(targetFranchise.approved_km) || 0) + newVal };
+        await supabase.from('profiles').update(updateField).eq('id', req.franchise_id);
+      }
+    }
+    setMsg({ type: 'success', text: `Expansion request ${decision}.` });
+    loadAllData();
+  };
+
+  // Actions: Block / Unblock / Delete Profile
+  const handleToggleBlock = async (prof) => {
+    const nextStatus = prof.status === 'blocked' ? 'approved' : 'blocked';
+    await supabase.from('profiles').update({ status: nextStatus }).eq('id', prof.id);
+    if (prof.role === 'franchise') {
+      await supabase
+        .from('devices')
+        .update({ status: nextStatus === 'blocked' ? 'blocked' : 'active' })
+        .eq('franchise_id', prof.id);
+    }
+    setMsg({ type: 'success', text: `${prof.full_name} is now ${nextStatus}.` });
+    loadAllData();
+  };
+
+  const handleDeleteProfile = async (id) => {
+    if (!confirm('Are you sure you want to permanently DELETE this account?')) return;
+    await supabase.from('profiles').delete().eq('id', id);
+    if (selectedClient?.id === id) setSelectedClient(null);
+    setMsg({ type: 'success', text: 'Account permanently deleted.' });
+    loadAllData();
+  };
+
+  const handleCopyCredentials = (c) => {
+    const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/client-login` : 'https://adongo.store/client-login';
+    const text = `ADONGO Client Login\nLogin Link: ${loginUrl}\nUser ID (Email): ${c.email}\nPassword: ${c.generated_password || '(Self-created by client)'}`;
+    navigator.clipboard.writeText(text);
+    setMsg({ type: 'success', text: 'Client Login ID & Password copied!' });
+  };
+
+  // Action: Admin Add Video + Auto-Create Client Account
+  const handleAddVideo = async (e) => {
+    e.preventDefault();
+    if (!videoFile) {
+      setMsg({ type: 'error', text: 'कृपया पहले एक MP4 वीडियो फाइल चुनें।' });
+      return;
+    }
+
+    setUploadingVideo(true);
+    setMsg({ type: '', text: '' });
+
+    try {
+      // Step A: Auto-create (or fetch existing) Client Account
+      const clientRes = await fetch('/api/create-client', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: videoForm.email,
+          full_name: videoForm.shop_owner_name,
+          business_name: videoForm.shop_name,
+          shop_category: videoForm.shop_category,
+          city: videoForm.city,
+          mobile: videoForm.mobile,
+        }),
+      });
+
+      const clientData = await clientRes.json();
+      if (!clientRes.ok) {
+        throw new Error(clientData.error || 'Client account creation failed.');
+      }
+
+      // Step B: Upload Video File
+      const fileExt = videoFile.name.split('.').pop();
+      const fileName = `admin_${Date.now()}.${fileExt}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('ad-videos')
+        .upload(fileName, videoFile);
+
+      if (uploadError) {
+        throw new Error(`Upload failed: ${uploadError.message}`);
+      }
+
+      const { data: urlData } = supabase.storage
+        .from('ad-videos')
+        .getPublicUrl(fileName);
+
+      // Step C: Save Video Linked to client_id
+      const randomCode = `ADG-VID-${Math.floor(1000 + Math.random() * 9000)}`;
+      const expiresAt = new Date();
+      expiresAt.setDate(expiresAt.getDate() + Number(videoForm.package_days));
+      const radiusValue = videoForm.geo_radius_meters ? Number(videoForm.geo_radius_meters) : null;
+
+      const { error: insertError } = await supabase.from('videos').insert({
+        video_code: randomCode,
+        uploader_role: 'admin',
+        client_id: clientData.profile.id,
+        city: videoForm.city,
+        shop_owner_name: videoForm.shop_owner_name,
+        shop_name: videoForm.shop_name,
+        shop_category: videoForm.shop_category,
+        email: videoForm.email.trim().toLowerCase(),
+        mobile: videoForm.mobile,
+        video_url: urlData.publicUrl,
+        duration_sec: Number(videoForm.duration_sec),
+        package_days: Number(videoForm.package_days),
+        geo_lat: videoForm.geo_lat !== '' ? Number(videoForm.geo_lat) : null,
+        geo_lng: videoForm.geo_lng !== '' ? Number(videoForm.geo_lng) : null,
+        geo_radius_meters: radiusValue,
+        status: 'approved',
+        expires_at: expiresAt.toISOString(),
+      });
+
+      if (insertError) throw new Error(insertError.message);
+
+      const credInfo = clientData.alreadyExists
+        ? `Existing Client Account Linked (${clientData.profile.email})`
+        : `New Client Account Created! User ID: ${clientData.profile.email} | Password: ${clientData.password}`;
+
+      setMsg({
+        type: 'success',
+        text: `Video Uploaded (${randomCode})! ${credInfo}`,
+      });
+
+      setVideoForm((prev) => ({
+        ...prev,
+        shop_owner_name: '',
+        shop_name: '',
+        email: '',
+        mobile: '',
+        video_url: '',
+        geo_radius_meters: '',
+      }));
+      setVideoFile(null);
+      e.target.reset();
+      loadAllData();
+    } catch (err) {
+      setMsg({ type: 'error', text: err.message });
+    } finally {
+      setUploadingVideo(false);
+    }
+  };
+
+  // Action: Admin Delete Video
+  const handleDeleteVideo = async (video) => {
+    if (!confirm(`क्या आप वाकई वीडियो ${video.video_code} (${video.shop_name || 'Video'}) को डिलीट करना चाहते हैं?`)) return;
+
+    const { data, error } = await supabase
+      .from('videos')
+      .delete()
+      .eq('id', video.id)
+      .select();
+
+    if (error) {
+      setMsg({ type: 'error', text: `Delete failed: ${error.message}` });
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      setMsg({ type: 'error', text: 'Permission denied! डेटाबेस ने वीडियो डिलीट ब्लॉक कर दिया (RLS DELETE Policy चेक करें)।' });
+      return;
+    }
+
+    if (video.video_url && video.video_url.includes('/ad-videos/')) {
+      const storagePath = video.video_url.split('/ad-videos/')[1];
+      if (storagePath) {
+        await supabase.storage.from('ad-videos').remove([decodeURIComponent(storagePath)]);
+      }
+    }
+
+    setMsg({ type: 'success', text: `Video ${video.video_code} permanently deleted.` });
+    loadAllData();
+  };
+
+  // Action: Admin Publish Campaign (All India or City-Wise)
+  const handlePublishCampaign = async (e) => {
+    e.preventDefault();
+    if (!campForm.video_id) return;
+    const { error } = await supabase.from('campaigns').insert({
+      created_by_role: 'admin',
+      target_scope: campForm.target_scope,
+      city: campForm.target_scope === 'all_india' ? 'All India' : campForm.city,
+      video_id: campForm.video_id,
+      is_published: true,
+    });
+    if (error) setMsg({ type: 'error', text: error.message });
+    else {
+      setMsg({ type: 'success', text: 'Admin Campaign Published (Franchises cannot block it).' });
+      loadAllData();
+    }
+  };
+
+  const handleToggleCampaign = async (camp) => {
+    await supabase
+      .from('campaigns')
+      .update({ is_published: !camp.is_published })
+      .eq('id', camp.id);
+    loadAllData();
+  };
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-amber-400" />
+      </div>
+    );
+  }
+
+  // Safe coordinates for Add Video map preview
+  const previewLat = videoForm.geo_lat || 23.1765;
+  const previewLng = videoForm.geo_lng || 75.7885;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-white flex flex-col">
+      <DashboardNav title="ADONGO Admin Dashboard" roleBadge="Super Admin" />
+
+      <div className="max-w-7xl w-full mx-auto px-4 py-6 space-y-6">
+        {/* Global All India / City-Wise Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div className="flex items-center gap-2 text-sm font-bold text-amber-400">
+            <Globe className="w-5 h-5" />
+            <span>Global Scope Filter:</span>
+          </div>
+          <select
+            value={cityFilter}
+            onChange={(e) => setCityFilter(e.target.value)}
+            className="px-4 py-2 rounded-xl bg-slate-950 border border-amber-500/40 text-sm font-semibold text-white outline-none"
+          >
+            <option value="ALL_INDIA">All India (All Cities)</option>
+            {uniqueCities.map((c) => (
+              <option key={c} value={c}>
+                City: {c}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* 2-Day Package Expiry Popup Alert */}
+        {expiringSoonVideos.length > 0 && (
+          <div className="bg-amber-500/15 border border-amber-500/50 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-amber-300 text-xs sm:text-sm font-semibold">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <span>
+                2-Day Package Expiry Alert: {expiringSoonVideos.length} video package(s) expiring within 2 days!
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {expiringSoonVideos.map((v) => (
+                <a
+                  key={v.id}
+                  href={`https://wa.me/91${v.mobile}?text=Hello%20${encodeURIComponent(
+                    v.shop_name || 'Client'
+                  )},%20your%20ADONGO%20ad%20(${v.video_code})%20expires%20within%202%20days.%20Please%20renew%20on%20time.`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  WhatsApp Reminder ({v.video_code})
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 6 Admin Menus (STRICTLY NO Device Configure) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {[
+            { id: 'add_video', label: '1. Add Video', icon: Video },
+            { id: 'campaigns', label: '2. Campaigns', icon: Megaphone },
+            { id: 'approvals', label: '3. Approvals', icon: CheckSquare },
+            { id: 'franchises', label: '4. Franchise List', icon: Building2 },
+            { id: 'clients', label: '5. Client List', icon: Users },
+            { id: 'monitoring', label: '6. Monitoring', icon: Activity },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center justify-center gap-2 py-3 px-3 rounded-xl text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {msg.text && (
+          <div
+            className={`p-3 rounded-xl text-xs font-semibold ${
+              msg.type === 'error'
+                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+            }`}
+          >
+            {msg.text}
+          </div>
+        )}
+
+        {/* TAB 1: ADD VIDEO (AUTO CLIENT CREATION + MAP PREVIEW + UPLOADED VIDEOS LIST) */}
+        {activeTab === 'add_video' && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form onSubmit={handleAddVideo} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <div>
+                  <h2 className="text-lg font-bold text-amber-400">Add National / City Video</h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Client Email से ऑटोमेटिक लॉगिन अकाउंट और पासवर्ड बन जाएगा (Client List में दिखेगा)।
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                  <input
+                    required
+                    placeholder="Client / Brand Owner Name"
+                    value={videoForm.shop_owner_name}
+                    onChange={(e) => setVideoForm({ ...videoForm, shop_owner_name: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                  <input
+                    required
+                    placeholder="Brand / Shop Name"
+                    value={videoForm.shop_name}
+                    onChange={(e) => setVideoForm({ ...videoForm, shop_name: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                  <input
+                    required
+                    type="email"
+                    placeholder="Client Email (Auto Login User ID)"
+                    value={videoForm.email}
+                    onChange={(e) => setVideoForm({ ...videoForm, email: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                  <input
+                    required
+                    placeholder="Client Mobile Number"
+                    value={videoForm.mobile}
+                    onChange={(e) => setVideoForm({ ...videoForm, mobile: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                  <input
+                    required
+                    placeholder="City (or All India)"
+                    value={videoForm.city}
+                    onChange={(e) => setVideoForm({ ...videoForm, city: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                  <select
+                    value={videoForm.package_days}
+                    onChange={(e) => setVideoForm({ ...videoForm, package_days: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  >
+                    {[7, 14, 21, 28, 56, 84, 182, 364].map((d) => (
+                      <option key={d} value={d}>{d} Days Package</option>
+                    ))}
+                  </select>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Select Advertisement Video (MP4) *
+                    </label>
+                    <input
+                      required
+                      type="file"
+                      accept="video/mp4,video/*"
+                      onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-300 file:mr-4 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-500 file:text-slate-950 hover:file:bg-amber-600 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Geo-Fence Trigger (Optional) */}
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4" /> OpenStreetMap Geo-Fence Trigger (Optional)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleUseCurrentGps}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-amber-300 cursor-pointer"
+                    >
+                      <Crosshair className="w-3.5 h-3.5" /> Pin Location
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Latitude</label>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="Latitude"
+                        value={videoForm.geo_lat}
+                        onChange={(e) => setVideoForm({ ...videoForm, geo_lat: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Longitude</label>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="Longitude"
+                        value={videoForm.geo_lng}
+                        onChange={(e) => setVideoForm({ ...videoForm, geo_lng: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Radius (Optional)</label>
+                      <select
+                        value={videoForm.geo_radius_meters}
+                        onChange={(e) => setVideoForm({ ...videoForm, geo_radius_meters: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs"
+                      >
+                        <option value="">No Geo-Fence (Optional)</option>
+                        {[200, 300, 500, 700, 1000].map((r) => (
+                          <option key={r} value={r}>
+                            {r === 1000 ? '1 km' : `${r} m`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={uploadingVideo}
+                  className="w-full px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {uploadingVideo && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {uploadingVideo ? 'Creating Client & Uploading Video...' : 'Upload Video & Create Client Login'}
+                </button>
+              </form>
+
+              {/* Live Map Preview */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-amber-400 flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4" /> Selected Geo-Fence Pin Preview
+                  </span>
+                  <span className="font-mono text-slate-400">
+                    {previewLat}, {previewLng} ({videoForm.geo_radius_meters ? `${videoForm.geo_radius_meters}m` : 'No Geo-Fence'})
+                  </span>
+                </div>
+                <div className="flex-1 min-h-[340px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                  <iframe
+                    title="OpenStreetMap Geo-Fence Preview"
+                    width="100%"
+                    height="100%"
+                    className="min-h-[340px]"
+                    src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                      Number(previewLng) - 0.01
+                    }%2C${Number(previewLat) - 0.01}%2C${
+                      Number(previewLng) + 0.01
+                    }%2C${Number(previewLat) + 0.01}&layer=mapnik&marker=${
+                      previewLat
+                    }%2C${previewLng}`}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* CLICKABLE UPLOADED VIDEOS LIST (FILTERED BY CITY / ALL INDIA) */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowVideoList((prev) => !prev)}
+                className="w-full p-5 flex items-center justify-between text-left hover:bg-slate-800/50 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Video className="w-5 h-5 text-amber-400" />
+                  <div>
+                    <h3 className="font-bold text-sm sm:text-base text-white">
+                      Uploaded Videos List — {cityFilter === 'ALL_INDIA' ? 'All India' : cityFilter} ({filteredVideos.length})
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Click to view all client/brand videos, Video IDs, package duration, mobile &amp; delete option
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold">
+                  {showVideoList ? (
+                    <>Hide List <ChevronUp className="w-4 h-4" /></>
+                  ) : (
+                    <>Open List <ChevronDown className="w-4 h-4" /></>
+                  )}
+                </span>
+              </button>
+
+              {showVideoList && (
+                <div className="p-5 pt-0 border-t border-slate-800 overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm mt-4">
+                    <thead className="text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="py-2 pr-3">Video ID</th>
+                        <th className="py-2 pr-3">City</th>
+                        <th className="py-2 pr-3">Client / Brand</th>
+                        <th className="py-2 pr-3">Package &amp; Expiry</th>
+                        <th className="py-2 pr-3">Mobile</th>
+                        <th className="py-2 pr-3">Geo-Fence</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800">
+                      {filteredVideos.map((v) => (
+                        <tr key={v.id}>
+                          <td className="py-2.5 pr-3 font-mono font-bold text-amber-400">{v.video_code}</td>
+                          <td className="py-2.5 pr-3">{v.city || '-'}</td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-semibold text-white">{v.shop_name || '-'}</p>
+                            <p className="text-xs text-slate-400">{v.shop_owner_name || '-'}</p>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-semibold">{v.package_days} Days</p>
+                            <p className="text-xs text-slate-400">
+                              Exp: {v.expires_at ? new Date(v.expires_at).toLocaleDateString() : '-'}
+                            </p>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {v.mobile ? (
+                              <a
+                                href={`https://wa.me/91${v.mobile}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" /> {v.mobile}
+                              </a>
+                            ) : (
+                              '-'
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3 text-xs">
+                            {v.geo_radius_meters ? `${v.geo_radius_meters}m` : 'None'}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`uppercase text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                                v.status === 'approved'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {v.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteVideo(v)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredVideos.length === 0 && (
+                        <tr>
+                          <td colSpan={8} className="py-6 text-center text-slate-400">
+                            No videos found for this filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: CAMPAIGNS (ALL INDIA / PARTICULAR CITY) */}
+        {activeTab === 'campaigns' && (
+          <div className="space-y-6">
+            <form onSubmit={handlePublishCampaign} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <h2 className="text-lg font-bold text-amber-400">Publish Admin Campaign (Super Power)</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                <select
+                  required
+                  value={campForm.video_id}
+                  onChange={(e) => setCampForm({ ...campForm, video_id: e.target.value })}
+                  className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                >
+                  <option value="">Select Video ID</option>
+                  {filteredVideos.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.video_code} — {v.shop_name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={campForm.target_scope}
+                  onChange={(e) => setCampForm({ ...campForm, target_scope: e.target.value })}
+                  className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                >
+                  <option value="all_india">All India (Every Active Device)</option>
+                  <option value="city_wide">Particular City</option>
+                </select>
+                {campForm.target_scope === 'city_wide' && (
+                  <input
+                    required
+                    placeholder="Enter Target City"
+                    value={campForm.city}
+                    onChange={(e) => setCampForm({ ...campForm, city: e.target.value })}
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                )}
+              </div>
+              <button
+                type="submit"
+                className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm cursor-pointer"
+              >
+                Publish Admin Campaign
+              </button>
+            </form>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+              <h3 className="font-bold mb-3">Active Admin Campaigns</h3>
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead className="text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-2">Scope</th>
+                    <th className="py-2">City</th>
+                    <th className="py-2">Status</th>
+                    <th className="py-2">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {campaigns
+                    .filter((c) => c.created_by_role === 'admin')
+                    .map((c) => (
+                      <tr key={c.id}>
+                        <td className="py-2.5 uppercase font-semibold">{c.target_scope}</td>
+                        <td className="py-2.5">{c.city || 'All India'}</td>
+                        <td className="py-2.5">
+                          <span className={c.is_published ? 'text-emerald-400 font-bold' : 'text-rose-400'}>
+                            {c.is_published ? 'Published' : 'Unpublished'}
+                          </span>
+                        </td>
+                        <td className="py-2.5">
+                          <button
+                            onClick={() => handleToggleCampaign(c)}
+                            className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs cursor-pointer"
+                          >
+                            {c.is_published ? <PauseCircle className="w-4 h-4 text-rose-400" /> : <PlayCircle className="w-4 h-4 text-emerald-400" />}
+                            {c.is_published ? 'Unpublish' : 'Publish'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: APPROVALS (3 FRANCHISE SUB-MENUS ONLY) */}
+        {activeTab === 'approvals' && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'new_franchise', label: `New Franchise Approval (${pendingFranchises.length})` },
+                {
+                  id: 'device_expansion',
+                  label: `Device Expansion (${
+                    expansionRequests.filter((r) => r.request_type === 'device' && r.status === 'pending').length
+                  })`,
+                },
+                {
+                  id: 'area_expansion',
+                  label: `Area Expansion (${
+                    expansionRequests.filter((r) => r.request_type === 'area' && r.status === 'pending').length
+                  })`,
+                },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  onClick={() => setApprovalSubTab(st.id)}
+                  className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                    approvalSubTab === st.id
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-slate-950 text-slate-300 border border-slate-800'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+
+            {approvalSubTab === 'new_franchise' && (
+              <div className="space-y-3">
+                {pendingFranchises.length === 0 && (
+                  <p className="text-sm text-slate-400">No pending Franchise sign-ups.</p>
+                )}
+                {pendingFranchises.map((f) => (
+                  <div
+                    key={f.id}
+                    className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="text-xs sm:text-sm space-y-1">
+                      <p className="font-bold text-white">{f.full_name} ({f.city})</p>
+                      <p className="text-slate-400">{f.email} | {f.mobile}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="text-slate-400">Devices:</label>
+                      <input
+                        type="number"
+                        defaultValue={f.requested_devices}
+                        onChange={(e) =>
+                          setEditMap((prev) => ({
+                            ...prev,
+                            [f.id]: { ...prev[f.id], devices: e.target.value },
+                          }))
+                        }
+                        className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700"
+                      />
+                      <label className="text-slate-400">KM:</label>
+                      <input
+                        type="number"
+                        defaultValue={f.requested_km}
+                        onChange={(e) =>
+                          setEditMap((prev) => ({
+                            ...prev,
+                            [f.id]: { ...prev[f.id], km: e.target.value },
+                          }))
+                        }
+                        className="w-16 px-2 py-1 rounded bg-slate-900 border border-slate-700"
+                      />
+                      <button
+                        onClick={() => handleFranchiseApproval(f, 'approved')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer"
+                      >
+                        <Check className="w-4 h-4" /> Approve
+                      </button>
+                      <button
+                        onClick={() => handleFranchiseApproval(f, 'rejected')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold cursor-pointer"
+                      >
+                        <X className="w-4 h-4" /> Not Approve
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(approvalSubTab === 'device_expansion' || approvalSubTab === 'area_expansion') && (
+              <div className="space-y-3">
+                {expansionRequests
+                  .filter(
+                    (r) =>
+                      r.status === 'pending' &&
+                      r.request_type === (approvalSubTab === 'device_expansion' ? 'device' : 'area') &&
+                      matchesCity(r.city)
+                  )
+                  .map((r) => (
+                    <div
+                      key={r.id}
+                      className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm"
+                    >
+                      <div>
+                        <p className="font-bold">City: {r.city}</p>
+                        <p className="text-slate-400">Requested Extra {r.request_type.toUpperCase()}: {r.requested_value}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          defaultValue={r.requested_value}
+                          onChange={(e) =>
+                            setEditMap((prev) => ({ ...prev, [r.id]: { val: e.target.value } }))
+                          }
+                          className="w-20 px-2 py-1 rounded bg-slate-900 border border-slate-700"
+                        />
+                        <button
+                          onClick={() => handleExpansionApproval(r, 'approved')}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => handleExpansionApproval(r, 'rejected')}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: FRANCHISE LIST */}
+        {activeTab === 'franchises' && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+            <h2 className="text-lg font-bold text-amber-400 mb-4">Franchise List ({allFranchises.length})</h2>
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2">Name</th>
+                  <th className="py-2">City</th>
+                  <th className="py-2">Devices / KM</th>
+                  <th className="py-2">Contact</th>
+                  <th className="py-2">Status</th>
+                  <th className="py-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {allFranchises.map((f) => (
+                  <tr key={f.id}>
+                    <td className="py-2.5 font-semibold">{f.full_name}</td>
+                    <td className="py-2.5">{f.city}</td>
+                    <td className="py-2.5">{f.approved_devices} Dev / {f.approved_km} KM</td>
+                    <td className="py-2.5">
+                      <a
+                        href={`https://wa.me/91${f.mobile}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> {f.mobile}
+                      </a>
+                    </td>
+                    <td className="py-2.5 uppercase font-bold text-xs">{f.status}</td>
+                    <td className="py-2.5 flex items-center gap-2">
+                      <button
+                        onClick={() => handleToggleBlock(f)}
+                        className="px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 text-xs font-bold cursor-pointer"
+                      >
+                        <Ban className="w-3.5 h-3.5 inline mr-1" />
+                        {f.status === 'blocked' ? 'Unblock' : 'Block'}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteProfile(f.id)}
+                        className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 text-xs font-bold cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 inline" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* TAB 5: CLIENT LIST (CLICKABLE FOR USER ID & PASSWORD) */}
+        {activeTab === 'clients' && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="text-lg font-bold text-emerald-400">Client List ({allClients.length})</h2>
+              <span className="text-xs text-slate-400">
+                किसी भी क्लाइंट के नाम पर क्लिक करके उसका User ID और Password देखें
+              </span>
+            </div>
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2">Business / Owner (Click for ID &amp; Pass)</th>
+                  <th className="py-2">City</th>
+                  <th className="py-2">Contact</th>
+                  <th className="py-2">Status</th>
+                  <th className="py-2">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {allClients.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-800/40 transition">
+                    <td className="py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedClient(c)}
+                        className="text-left group cursor-pointer"
+                      >
+                        <p className="font-semibold text-amber-400 group-hover:underline">
+                          {c.business_name || c.full_name}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {c.full_name} {c.shop_category ? `• ${c.shop_category}` : ''}
+                        </p>
+                      </button>
+                    </td>
+                    <td className="py-2.5">{c.city}</td>
+                    <td className="py-2.5">
+                      <a
+                        href={`https://wa.me/91${c.mobile}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> {c.mobile}
+                      </a>
+                    </td>
+                    <td className="py-2.5 uppercase font-bold text-xs">{c.status}</td>
+                    <td className="py-2.5 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedClient(c)}
+                        className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" /> ID / Pass
+                      </button>
+                      <button
+                        onClick={() => handleToggleBlock(c)}
+                        className="px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 text-xs font-bold cursor-pointer"
+                      >
+                        {c.status === 'blocked' ? 'Unblock' : 'Block'}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteProfile(c.id)}
+                        className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 text-xs font-bold cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 inline" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* TAB 6: MONITORING */}
+        {activeTab === 'monitoring' && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400">Total Devices</p>
+                <p className="text-2xl font-extrabold text-sky-400">{filteredDevices.length}</p>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400">Total Clients</p>
+                <p className="text-2xl font-extrabold text-emerald-400">{allClients.length}</p>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400">Total Videos</p>
+                <p className="text-2xl font-extrabold text-amber-400">{filteredVideos.length}</p>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400">Ad Plays Logged</p>
+                <p className="text-2xl font-extrabold text-white">{filteredPlayLogs.length}</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-bold flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-emerald-400" /> Complete Play History
+                </h3>
+                <input
+                  type="date"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
+                />
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="py-2">Date &amp; Time</th>
+                      <th className="py-2">City</th>
+                      <th className="py-2">Device ID</th>
+                      <th className="py-2">GPS Coordinates</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {filteredPlayLogs.map((l) => (
+                      <tr key={l.id}>
+                        <td className="py-2">{l.played_at ? new Date(l.played_at).toLocaleString() : '-'}</td>
+                        <td className="py-2">{l.city}</td>
+                        <td className="py-2 font-mono">{l.device_id}</td>
+                        <td className="py-2 font-mono">{l.lat}, {l.lng}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* CLIENT CREDENTIALS MODAL */}
+      {selectedClient && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-amber-400 flex items-center gap-2">
+                <KeyRound className="w-5 h-5" /> Client Login Details
+              </h3>
+              <button
+                onClick={() => setSelectedClient(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs sm:text-sm">
+              <p><strong>Business:</strong> {selectedClient.business_name || '-'}</p>
+              <p><strong>Owner:</strong> {selectedClient.full_name || '-'}</p>
+              <p><strong>City / Mobile:</strong> {selectedClient.city} | {selectedClient.mobile || '-'}</p>
+            </div>
+
+            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 font-mono text-xs">
+              <div>
+                <span className="text-slate-400 block text-[11px]">User ID (Email):</span>
+                <span className="text-sky-400 font-bold text-sm select-all">{selectedClient.email || '-'}</span>
+              </div>
+              <div className="pt-2 border-t border-slate-800">
+                <span className="text-slate-400 block text-[11px]">Password:</span>
+                {selectedClient.generated_password ? (
+                  <span className="text-amber-400 font-bold text-base tracking-wider select-all">
+                    {selectedClient.generated_password}
+                  </span>
+                ) : (
+                  <span className="text-slate-400 font-sans text-xs">
+                    क्लाइंट ने खुद साइन-अप किया था (उनका पासवर्ड सुरक्षित है)
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => handleCopyCredentials(selectedClient)}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-4 h-4" /> Copy ID &amp; Pass
+              </button>
+              {selectedClient.mobile && (
+                <a
+                  href={`https://wa.me/91${selectedClient.mobile}?text=${encodeURIComponent(
+                    `Hello ${selectedClient.business_name || selectedClient.full_name},\n\nYour ADONGO Client Dashboard account is ready for ad monitoring:\nLogin Link: ${
+                      typeof window !== 'undefined' ? `${window.location.origin}/client-login` : 'https://adongo.store/client-login'
+                    }\nUser ID: ${selectedClient.email}\nPassword: ${
+                      selectedClient.generated_password || '(Your self-created password)'
+                    }`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-4 h-4" /> Send on WhatsApp
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
