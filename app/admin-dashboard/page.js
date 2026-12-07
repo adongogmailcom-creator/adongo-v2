@@ -35,6 +35,7 @@ export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState('approvals'); // add_video | campaigns | approvals | franchises | clients | monitoring
   const [approvalSubTab, setApprovalSubTab] = useState('new_franchise'); // new_franchise | device_expansion | area_expansion
   const [cityFilter, setCityFilter] = useState('ALL_INDIA');
+  const [clientSourceFilter, setClientSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
   const [dateFilter, setDateFilter] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ type: '', text: '' });
@@ -132,6 +133,67 @@ export default function AdminDashboardPage() {
     cityFilter === 'ALL_INDIA' ||
     (city && city.toLowerCase() === cityFilter.toLowerCase());
 
+  // Identify clients added via Admin Add Video or owned by Admin
+  const adminVideoClientIds = new Set(
+    videos
+      .filter((v) => v.uploader_role === 'admin' && v.client_id)
+      .map((v) => v.client_id)
+  );
+  const adminVideoClientEmails = new Set(
+    videos
+      .filter((v) => v.uploader_role === 'admin' && v.email)
+      .map((v) => v.email.trim().toLowerCase())
+  );
+
+  const isOwnAdminClient = (client) => {
+    const emailMatch =
+      client.email && adminVideoClientEmails.has(client.email.trim().toLowerCase());
+    return (
+      adminVideoClientIds.has(client.id) ||
+      emailMatch ||
+      (!client.franchise_id && client.created_by_role === 'admin') ||
+      !client.franchise_id
+    );
+  };
+
+  // Franchises list + count of clients per franchise
+  const franchiseProfiles = profiles.filter(
+    (p) => p.role === 'franchise' && p.status !== 'pending'
+  );
+  const rawClients = profiles.filter((p) => p.role === 'client');
+  const ownClientsCount = rawClients.filter((c) => isOwnAdminClient(c)).length;
+
+  const franchiseWithCounts = franchiseProfiles.map((f) => {
+    const count = rawClients.filter((c) => c.franchise_id === f.id).length;
+    return { ...f, clientCount: count };
+  });
+
+  // Helper: Get latest video package info for a client
+  const getClientPackageInfo = (client) => {
+    const clientVideos = videos.filter(
+      (v) =>
+        v.client_id === client.id ||
+        (client.email &&
+          v.email &&
+          v.email.trim().toLowerCase() === client.email.trim().toLowerCase())
+    );
+    if (clientVideos.length === 0) {
+      return { packageText: 'No Package', subText: 'Video not added' };
+    }
+    const latest = clientVideos[0];
+    const days = latest.package_days ? `${latest.package_days} Days` : 'Package set';
+    let remainingText = '';
+    if (latest.expires_at) {
+      const diffMs = new Date(latest.expires_at) - new Date();
+      const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+      remainingText =
+        daysLeft > 0
+          ? `${daysLeft} days left (Exp: ${new Date(latest.expires_at).toLocaleDateString()})`
+          : `Expired (${new Date(latest.expires_at).toLocaleDateString()})`;
+    }
+    return { packageText: days, subText: remainingText };
+  };
+
   // Filtered Lists
   const pendingFranchises = profiles.filter(
     (p) => p.role === 'franchise' && p.status === 'pending' && matchesCity(p.city)
@@ -139,9 +201,12 @@ export default function AdminDashboardPage() {
   const allFranchises = profiles.filter(
     (p) => p.role === 'franchise' && p.status !== 'pending' && matchesCity(p.city)
   );
-  const allClients = profiles.filter(
-    (p) => p.role === 'client' && matchesCity(p.city)
-  );
+  const allClients = rawClients.filter((c) => {
+    if (clientSourceFilter === 'ALL') return true;
+    if (clientSourceFilter === 'OWN_ADMIN') return isOwnAdminClient(c);
+    return c.franchise_id === clientSourceFilter;
+  });
+
   const filteredDevices = devices.filter((d) => matchesCity(d.city));
   const filteredVideos = videos.filter((v) =>
     cityFilter === 'ALL_INDIA' ? true : matchesCity(v.city) || v.city === 'All India'
@@ -248,8 +313,13 @@ export default function AdminDashboardPage() {
   };
 
   const handleCopyCredentials = (c) => {
-    const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/client-login` : 'https://adongo.store/client-login';
-    const text = `ADONGO Client Login\nLogin Link: ${loginUrl}\nUser ID (Email): ${c.email}\nPassword: ${c.generated_password || '(Self-created by client)'}`;
+    const loginUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/client-login`
+        : 'https://adongo.store/client-login';
+    const text = `ADONGO Client Login\nLogin Link: ${loginUrl}\nUser ID (Email): ${c.email}\nPassword: ${
+      c.generated_password || '(Self-created by client)'
+    }`;
     navigator.clipboard.writeText(text);
     setMsg({ type: 'success', text: 'Client Login ID & Password copied!' });
   };
@@ -1072,77 +1142,112 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 5: CLIENT LIST (CLICKABLE FOR USER ID & PASSWORD) */}
+        {/* TAB 5: CLIENT LIST (MY CLIENTS + FRANCHISE CLIENT COUNT DROPDOWN + NAME, MOBILE, PACKAGE) */}
         {activeTab === 'clients' && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="text-lg font-bold text-emerald-400">Client List ({allClients.length})</h2>
-              <span className="text-xs text-slate-400">
-                किसी भी क्लाइंट के नाम पर क्लिक करके उसका User ID और Password देखें
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-lg font-bold text-emerald-400">Client List ({allClients.length})</h2>
+                <span className="text-xs text-slate-400">
+                  ड्रॉपडाउन से My Clients या किसी भी फ़्रेंचाइज़ी के क्लाइंट देखें; नाम पर क्लिक कर User ID / Password देखें
+                </span>
+              </div>
+
+              <select
+                value={clientSourceFilter}
+                onChange={(e) => setClientSourceFilter(e.target.value)}
+                className="px-4 py-2 rounded-xl bg-slate-950 border border-amber-500/40 text-xs sm:text-sm font-semibold text-white outline-none"
+              >
+                <option value="ALL">All Clients ({rawClients.length})</option>
+                <option value="OWN_ADMIN">My Clients — Add Video ({ownClientsCount})</option>
+                {franchiseWithCounts.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.full_name} ({f.city || 'City'}) — {f.clientCount} Clients
+                  </option>
+                ))}
+              </select>
             </div>
+
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="text-slate-400 border-b border-slate-800">
                 <tr>
-                  <th className="py-2">Business / Owner (Click for ID &amp; Pass)</th>
-                  <th className="py-2">City</th>
-                  <th className="py-2">Contact</th>
-                  <th className="py-2">Status</th>
+                  <th className="py-2 pr-3">Client Name / Business</th>
+                  <th className="py-2 pr-3">Mobile Number</th>
+                  <th className="py-2 pr-3">Package Days</th>
+                  <th className="py-2 pr-3">Status</th>
                   <th className="py-2">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {allClients.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-800/40 transition">
-                    <td className="py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedClient(c)}
-                        className="text-left group cursor-pointer"
-                      >
-                        <p className="font-semibold text-amber-400 group-hover:underline">
-                          {c.business_name || c.full_name}
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          {c.full_name} {c.shop_category ? `• ${c.shop_category}` : ''}
-                        </p>
-                      </button>
-                    </td>
-                    <td className="py-2.5">{c.city}</td>
-                    <td className="py-2.5">
-                      <a
-                        href={`https://wa.me/91${c.mobile}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" /> {c.mobile}
-                      </a>
-                    </td>
-                    <td className="py-2.5 uppercase font-bold text-xs">{c.status}</td>
-                    <td className="py-2.5 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedClient(c)}
-                        className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-xs font-bold cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" /> ID / Pass
-                      </button>
-                      <button
-                        onClick={() => handleToggleBlock(c)}
-                        className="px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 text-xs font-bold cursor-pointer"
-                      >
-                        {c.status === 'blocked' ? 'Unblock' : 'Block'}
-                      </button>
-                      <button
-                        onClick={() => handleDeleteProfile(c.id)}
-                        className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 text-xs font-bold cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 inline" />
-                      </button>
+                {allClients.map((c) => {
+                  const pkg = getClientPackageInfo(c);
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-800/40 transition">
+                      <td className="py-2.5 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedClient(c)}
+                          className="text-left group cursor-pointer"
+                        >
+                          <p className="font-semibold text-amber-400 group-hover:underline">
+                            {c.full_name || c.business_name || '-'}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {c.business_name ? `${c.business_name} • ` : ''}
+                            {c.city || '-'}
+                          </p>
+                        </button>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        {c.mobile ? (
+                          <a
+                            href={`https://wa.me/91${c.mobile}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> {c.mobile}
+                          </a>
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <p className="font-semibold text-white">{pkg.packageText}</p>
+                        {pkg.subText && <p className="text-xs text-slate-400">{pkg.subText}</p>}
+                      </td>
+                      <td className="py-2.5 pr-3 uppercase font-bold text-xs">{c.status}</td>
+                      <td className="py-2.5 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedClient(c)}
+                          className="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" /> ID / Pass
+                        </button>
+                        <button
+                          onClick={() => handleToggleBlock(c)}
+                          className="px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 text-xs font-bold cursor-pointer"
+                        >
+                          {c.status === 'blocked' ? 'Unblock' : 'Block'}
+                        </button>
+                        <button
+                          onClick={() => handleDeleteProfile(c.id)}
+                          className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 text-xs font-bold cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 inline" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {allClients.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-slate-400">
+                      No clients found for this selection.
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>

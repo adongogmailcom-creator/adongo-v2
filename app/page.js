@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import AdminMapDashboard from "@/components/AdminMapDashboard";
 import {
   Home,
   ShieldCheck,
@@ -17,29 +18,11 @@ import {
   MapPin,
 } from 'lucide-react';
 
-function AdongoMonogram({ className = 'w-10 h-10' }) {
-  return (
-    <svg viewBox="0 0 64 64" fill="none" className={className} aria-label="ADONGO Logo">
-      <rect width="64" height="64" rx="14" fill="#0f172a" stroke="#10b981" strokeWidth="2.5" />
-      {/* City Map Grid */}
-      <path d="M16 12V52M32 12V52M48 12V52M12 20H52M12 36H52" stroke="#1e293b" strokeWidth="1.5" />
-      {/* Rising Growth Path */}
-      <path
-        d="M12 46L26 34L36 38L50 18"
-        stroke="#10b981"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* Moving Digital LED Ad Screen */}
-      <rect x="27" y="25" width="14" height="9" rx="2" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.5" />
-      {/* Radiating GPS Geo-Trigger Waves */}
-      <circle cx="50" cy="18" r="3.5" fill="#f59e0b" />
-      <path d="M44 12C48 10 54 12 56 17" stroke="#f59e0b" strokeWidth="2" strokeLinecap="round" />
-      <path d="M42 8C48 5 57 9 60 16" stroke="#f59e0b" strokeWidth="1.5" strokeLinecap="round" opacity="0.6" />
-    </svg>
-  );
-}
+<img
+  src="/logo.png"
+  alt="ADONGO Digital Advertisement"
+  className="h-20 w-auto object-contain rounded-md"
+/>
 
 export default function HomePage() {
   const [inGeoFence, setInGeoFence] = useState(false);
@@ -66,7 +49,11 @@ export default function HomePage() {
       <header className="sticky top-0 z-50 border-b border-slate-800 bg-slate-900/90 backdrop-blur">
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5">
-            <AdongoMonogram className="w-10 h-10" />
+            <img
+  src="/logo.png"
+  alt="ADONGO Digital Advertisement"
+  className="h-20 w-auto object-contain rounded-md"
+/>
             <div className="leading-tight">
               <span className="text-lg font-extrabold tracking-wide text-white block">ADONGO</span>
               <span className="text-[10px] text-emerald-400 font-medium tracking-wider uppercase">
@@ -124,7 +111,11 @@ export default function HomePage() {
 
       {/* Hero Section */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-12 text-center">
-        <AdongoMonogram className="w-20 h-20 mb-4 shadow-lg shadow-emerald-500/20 rounded-2xl" />
+        <img
+  src="/logo.png"
+  alt="ADONGO Digital Advertisement"
+  className="h-20 w-auto object-contain rounded-md"
+/>
         <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
           ADONGO Digital Advertisement
         </h1>
@@ -137,7 +128,7 @@ export default function HomePage() {
           <div className="flex items-center justify-between text-xs text-slate-400 mb-4">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
               <MapPin className="w-4 h-4 text-emerald-400" />
-              Live City Map Geo-Fence Simulation
+               <AdminMapDashboard />
             </span>
             <span
               className={`px-2.5 py-1 rounded-full font-semibold ${
