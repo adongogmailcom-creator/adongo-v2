@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import DashboardNav from '@/components/DashboardNav';
@@ -27,7 +27,22 @@ import {
   ChevronUp,
   KeyRound,
   Copy,
+  Calendar,
+  Clock,
+  Navigation,
+  ArrowLeft,
+  Radio,
 } from 'lucide-react';
+
+// Helper: Get YYYY-MM-DD in local timezone
+function toLocalDateStr(dateInput) {
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 export default function AdminDashboardPage() {
   const router = useRouter();
@@ -36,7 +51,6 @@ export default function AdminDashboardPage() {
   const [approvalSubTab, setApprovalSubTab] = useState('new_franchise'); // new_franchise | device_expansion | area_expansion
   const [cityFilter, setCityFilter] = useState('ALL_INDIA');
   const [clientSourceFilter, setClientSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
-  const [dateFilter, setDateFilter] = useState('');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ type: '', text: '' });
 
@@ -80,6 +94,18 @@ export default function AdminDashboardPage() {
     city: '',
   });
 
+  // 6. MONITORING & PROOF-OF-PLAY STATES
+  const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
+  const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
+  const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
+  const [reportClientVideo, setReportClientVideo] = useState(null);
+  const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
+  const [startDate, setStartDate] = useState(() => toLocalDateStr(new Date()));
+  const [endDate, setEndDate] = useState(() => toLocalDateStr(new Date()));
+  const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
+  const [focusedMapCoords, setFocusedMapCoords] = useState(null);
+  const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
+
   const loadAllData = useCallback(async () => {
     setLoading(true);
     const [pRes, eRes, dRes, vRes, cRes, lRes] = await Promise.all([
@@ -88,7 +114,7 @@ export default function AdminDashboardPage() {
       supabase.from('devices').select('*'),
       supabase.from('videos').select('*').order('created_at', { ascending: false }),
       supabase.from('campaigns').select('*').order('created_at', { ascending: false }),
-      supabase.from('ad_play_logs').select('*').order('played_at', { ascending: false }).limit(100),
+      supabase.from('ad_play_logs').select('*').order('played_at', { ascending: false }).limit(5000),
     ]);
 
     if (pRes.data) setProfiles(pRes.data);
@@ -124,7 +150,7 @@ export default function AdminDashboardPage() {
     checkAdmin();
   }, [router, loadAllData]);
 
-  // Unique Cities for Global Filter (All India / City-Wise ONLY)
+  // Unique Cities for Global Filter
   const uniqueCities = Array.from(
     new Set(profiles.map((p) => p.city).filter(Boolean))
   ).sort();
@@ -156,7 +182,7 @@ export default function AdminDashboardPage() {
     );
   };
 
-  // Franchises list + count of clients per franchise
+  // Franchises list + count of clients & devices per franchise
   const franchiseProfiles = profiles.filter(
     (p) => p.role === 'franchise' && p.status !== 'pending'
   );
@@ -164,8 +190,13 @@ export default function AdminDashboardPage() {
   const ownClientsCount = rawClients.filter((c) => isOwnAdminClient(c)).length;
 
   const franchiseWithCounts = franchiseProfiles.map((f) => {
-    const count = rawClients.filter((c) => c.franchise_id === f.id).length;
-    return { ...f, clientCount: count };
+    const clientCount = rawClients.filter(
+      (c) =>
+        c.franchise_id === f.id ||
+        (!c.franchise_id && f.city && c.city && c.city.toLowerCase() === f.city.toLowerCase() && !isOwnAdminClient(c))
+    ).length;
+    const deviceCount = devices.filter((d) => d.franchise_id === f.id).length;
+    return { ...f, clientCount, deviceCount };
   });
 
   // Helper: Get latest video package info for a client
@@ -198,10 +229,10 @@ export default function AdminDashboardPage() {
   const pendingFranchises = profiles.filter(
     (p) => p.role === 'franchise' && p.status === 'pending' && matchesCity(p.city)
   );
-  const allFranchises = profiles.filter(
-    (p) => p.role === 'franchise' && p.status !== 'pending' && matchesCity(p.city)
-  );
+  const allFranchises = franchiseWithCounts.filter((f) => matchesCity(f.city));
+
   const allClients = rawClients.filter((c) => {
+    if (!matchesCity(c.city)) return false;
     if (clientSourceFilter === 'ALL') return true;
     if (clientSourceFilter === 'OWN_ADMIN') return isOwnAdminClient(c);
     return c.franchise_id === clientSourceFilter;
@@ -211,11 +242,7 @@ export default function AdminDashboardPage() {
   const filteredVideos = videos.filter((v) =>
     cityFilter === 'ALL_INDIA' ? true : matchesCity(v.city) || v.city === 'All India'
   );
-  const filteredPlayLogs = playLogs.filter((l) => {
-    const cityOk = matchesCity(l.city);
-    const dateOk = !dateFilter || (l.played_at && l.played_at.startsWith(dateFilter));
-    return cityOk && dateOk;
-  });
+  const filteredPlayLogs = playLogs.filter((l) => matchesCity(l.city));
 
   // 2-Day Package Expiry Alert
   const expiringSoonVideos = filteredVideos.filter((v) => {
@@ -223,6 +250,123 @@ export default function AdminDashboardPage() {
     const diffDays = (new Date(v.expires_at) - new Date()) / (1000 * 60 * 60 * 24);
     return diffDays >= 0 && diffDays <= 2;
   });
+
+  // --- MONITORING AGGREGATIONS (Client-wise Summary without raw Video ID) ---
+  const clientMonitoringRows = useMemo(() => {
+    return filteredVideos
+      .filter((v) => {
+        if (monitoringSourceFilter === 'ALL') return true;
+        if (monitoringSourceFilter === 'OWN_ADMIN') return v.uploader_role === 'admin';
+        return v.franchise_id === monitoringSourceFilter;
+      })
+      .map((v) => {
+        const vLogs = playLogs.filter((l) => l.video_id === v.id);
+        const todayPlays = vLogs.filter((l) => toLocalDateStr(l.played_at) === todayStr).length;
+        const latestLog = vLogs[0] || null;
+        const ownerFranchise = franchiseProfiles.find((f) => f.id === v.franchise_id);
+        const sourceLabel =
+          v.uploader_role === 'admin'
+            ? 'Direct / Super Admin'
+            : ownerFranchise
+            ? `${ownerFranchise.full_name} (${ownerFranchise.city})`
+            : v.city || 'Franchise';
+
+        return {
+          video: v,
+          shopName: v.shop_name || 'Unnamed Business',
+          ownerName: v.shop_owner_name || '-',
+          city: v.city || '-',
+          sourceLabel,
+          todayPlays,
+          totalPlays: vLogs.length,
+          lastPlayedAt: latestLog?.played_at || null,
+          latestLat: latestLog?.lat || v.geo_lat || 23.1765,
+          latestLng: latestLog?.lng || v.geo_lng || 75.7885,
+        };
+      });
+  }, [filteredVideos, monitoringSourceFilter, playLogs, todayStr, franchiseProfiles]);
+
+  // Date preset handler
+  const applyDatePreset = (preset) => {
+    setDatePreset(preset);
+    const now = new Date();
+    const end = toLocalDateStr(now);
+    if (preset === 'today') {
+      setStartDate(end);
+      setEndDate(end);
+    } else if (preset === '7days') {
+      const d = new Date();
+      d.setDate(d.getDate() - 6);
+      setStartDate(toLocalDateStr(d));
+      setEndDate(end);
+      setSelectedHour('all');
+    } else if (preset === 'month') {
+      const d = new Date(now.getFullYear(), now.getMonth(), 1);
+      setStartDate(toLocalDateStr(d));
+      setEndDate(end);
+      setSelectedHour('all');
+    }
+  };
+
+  const isSingleDaySelected = Boolean(startDate && endDate && startDate === endDate);
+
+  // Filtered Logs for Selected Client Drill-Down Report
+  const filteredReportLogs = useMemo(() => {
+    if (!reportClientVideo) return [];
+    return playLogs.filter((l) => {
+      if (l.video_id !== reportClientVideo.video.id) return false;
+      const dStr = toLocalDateStr(l.played_at);
+      if (startDate && dStr < startDate) return false;
+      if (endDate && dStr > endDate) return false;
+      if (isSingleDaySelected && selectedHour !== 'all') {
+        const hr = new Date(l.played_at).getHours();
+        if (hr !== Number(selectedHour)) return false;
+      }
+      return true;
+    });
+  }, [reportClientVideo, playLogs, startDate, endDate, isSingleDaySelected, selectedHour]);
+
+  // Date-wise breakdown for Selected Client Report
+  const dateWiseSummary = useMemo(() => {
+    const map = {};
+    filteredReportLogs.forEach((l) => {
+      const dStr = toLocalDateStr(l.played_at);
+      if (!map[dStr]) {
+        map[dStr] = {
+          date: dStr,
+          count: 0,
+          sampleLat: l.lat,
+          sampleLng: l.lng,
+          devicesUsed: new Set(),
+        };
+      }
+      map[dStr].count += 1;
+      if (l.device_id) map[dStr].devicesUsed.add(l.device_id);
+      if (l.lat && l.lng) {
+        map[dStr].sampleLat = l.lat;
+        map[dStr].sampleLng = l.lng;
+      }
+    });
+    return Object.values(map).sort((a, b) => (a.date < b.date ? 1 : -1));
+  }, [filteredReportLogs]);
+
+  // Active Map Coordinates for Drill-Down Report
+  const activeReportPin = useMemo(() => {
+    if (focusedMapCoords) return focusedMapCoords;
+    const withGps = filteredReportLogs.find((l) => l.lat && l.lng);
+    if (withGps) {
+      return {
+        lat: withGps.lat,
+        lng: withGps.lng,
+        label: `Latest Play (${new Date(withGps.played_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+      };
+    }
+    return {
+      lat: reportClientVideo?.latestLat || 23.1765,
+      lng: reportClientVideo?.latestLng || 75.7885,
+      label: reportClientVideo?.shopName || 'Location Pin',
+    };
+  }, [focusedMapCoords, filteredReportLogs, reportClientVideo]);
 
   // Helper: Get Browser GPS for Geo-Fence Pin
   const handleUseCurrentGps = () => {
@@ -336,7 +480,6 @@ export default function AdminDashboardPage() {
     setMsg({ type: '', text: '' });
 
     try {
-      // Step A: Auto-create (or fetch existing) Client Account
       const clientRes = await fetch('/api/create-client', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -355,7 +498,6 @@ export default function AdminDashboardPage() {
         throw new Error(clientData.error || 'Client account creation failed.');
       }
 
-      // Step B: Upload Video File
       const fileExt = videoFile.name.split('.').pop();
       const fileName = `admin_${Date.now()}.${fileExt}`;
 
@@ -371,7 +513,6 @@ export default function AdminDashboardPage() {
         .from('ad-videos')
         .getPublicUrl(fileName);
 
-      // Step C: Save Video Linked to client_id
       const randomCode = `ADG-VID-${Math.floor(1000 + Math.random() * 9000)}`;
       const expiresAt = new Date();
       expiresAt.setDate(expiresAt.getDate() + Number(videoForm.package_days));
@@ -492,9 +633,9 @@ export default function AdminDashboardPage() {
     );
   }
 
-  // Safe coordinates for Add Video map preview
   const previewLat = videoForm.geo_lat || 23.1765;
   const previewLng = videoForm.geo_lng || 75.7885;
+  const todayTotalPlays = filteredPlayLogs.filter((l) => toLocalDateStr(l.played_at) === todayStr).length;
 
   return (
     <div className="min-h-screen bg-slate-950 text-white flex flex-col">
@@ -509,7 +650,10 @@ export default function AdminDashboardPage() {
           </div>
           <select
             value={cityFilter}
-            onChange={(e) => setCityFilter(e.target.value)}
+            onChange={(e) => {
+              setCityFilter(e.target.value);
+              setReportClientVideo(null);
+            }}
             className="px-4 py-2 rounded-xl bg-slate-950 border border-amber-500/40 text-sm font-semibold text-white outline-none"
           >
             <option value="ALL_INDIA">All India (All Cities)</option>
@@ -549,7 +693,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* 6 Admin Menus (STRICTLY NO Device Configure) */}
+        {/* 6 Admin Menus */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {[
             { id: 'add_video', label: '1. Add Video', icon: Video },
@@ -589,7 +733,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 1: ADD VIDEO (AUTO CLIENT CREATION + MAP PREVIEW + UPLOADED VIDEOS LIST) */}
+        {/* TAB 1: ADD VIDEO */}
         {activeTab === 'add_video' && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -661,7 +805,6 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                {/* Geo-Fence Trigger (Optional) */}
                 <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
@@ -727,7 +870,6 @@ export default function AdminDashboardPage() {
                 </button>
               </form>
 
-              {/* Live Map Preview */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-amber-400 flex items-center gap-1.5">
@@ -755,7 +897,7 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* CLICKABLE UPLOADED VIDEOS LIST (FILTERED BY CITY / ALL INDIA) */}
+            {/* CLICKABLE UPLOADED VIDEOS LIST */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
               <button
                 type="button"
@@ -866,7 +1008,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 2: CAMPAIGNS (ALL INDIA / PARTICULAR CITY) */}
+        {/* TAB 2: CAMPAIGNS */}
         {activeTab === 'campaigns' && (
           <div className="space-y-6">
             <form onSubmit={handlePublishCampaign} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
@@ -951,7 +1093,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 3: APPROVALS (3 FRANCHISE SUB-MENUS ONLY) */}
+        {/* TAB 3: APPROVALS */}
         {activeTab === 'approvals' && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
             <div className="flex flex-wrap gap-2">
@@ -1088,28 +1230,49 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 4: FRANCHISE LIST */}
+        {/* TAB 4: FRANCHISE LIST (WITH TOTAL CLIENTS & DEVICES COUNT + DIRECT REPORT JUMP) */}
         {activeTab === 'franchises' && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
-            <h2 className="text-lg font-bold text-amber-400 mb-4">Franchise List ({allFranchises.length})</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="text-lg font-bold text-amber-400">Franchise List ({allFranchises.length})</h2>
+              <span className="text-xs text-slate-400">
+                हर फ़्रेंचाइज़ी के पास कुल कितने क्लाइंट और डिवाइस हैं, यहाँ से सीधे देखें
+              </span>
+            </div>
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="text-slate-400 border-b border-slate-800">
                 <tr>
-                  <th className="py-2">Name</th>
-                  <th className="py-2">City</th>
-                  <th className="py-2">Devices / KM</th>
-                  <th className="py-2">Contact</th>
-                  <th className="py-2">Status</th>
+                  <th className="py-2 pr-3">Franchise Name</th>
+                  <th className="py-2 pr-3">City</th>
+                  <th className="py-2 pr-3">Clients Count</th>
+                  <th className="py-2 pr-3">Active / Quota Dev</th>
+                  <th className="py-2 pr-3">Contact</th>
+                  <th className="py-2 pr-3">Status</th>
                   <th className="py-2">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
                 {allFranchises.map((f) => (
-                  <tr key={f.id}>
-                    <td className="py-2.5 font-semibold">{f.full_name}</td>
-                    <td className="py-2.5">{f.city}</td>
-                    <td className="py-2.5">{f.approved_devices} Dev / {f.approved_km} KM</td>
-                    <td className="py-2.5">
+                  <tr key={f.id} className="hover:bg-slate-800/40 transition">
+                    <td className="py-2.5 pr-3 font-semibold text-white">{f.full_name}</td>
+                    <td className="py-2.5 pr-3">{f.city}</td>
+                    <td className="py-2.5 pr-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMonitoringSourceFilter(f.id);
+                          setReportClientVideo(null);
+                          setActiveTab('monitoring');
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 font-extrabold text-xs cursor-pointer"
+                      >
+                        {f.clientCount} Clients →
+                      </button>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      {f.deviceCount} / {f.approved_devices} Dev • {f.approved_km} KM
+                    </td>
+                    <td className="py-2.5 pr-3">
                       <a
                         href={`https://wa.me/91${f.mobile}`}
                         target="_blank"
@@ -1119,7 +1282,7 @@ export default function AdminDashboardPage() {
                         <MessageCircle className="w-3.5 h-3.5" /> {f.mobile}
                       </a>
                     </td>
-                    <td className="py-2.5 uppercase font-bold text-xs">{f.status}</td>
+                    <td className="py-2.5 pr-3 uppercase font-bold text-xs">{f.status}</td>
                     <td className="py-2.5 flex items-center gap-2">
                       <button
                         onClick={() => handleToggleBlock(f)}
@@ -1142,7 +1305,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 5: CLIENT LIST (MY CLIENTS + FRANCHISE CLIENT COUNT DROPDOWN + NAME, MOBILE, PACKAGE) */}
+        {/* TAB 5: CLIENT LIST */}
         {activeTab === 'clients' && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1253,64 +1416,482 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 6: MONITORING */}
+        {/* TAB 6: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + LIVE FLEET MAP) */}
         {activeTab === 'monitoring' && (
           <div className="space-y-5">
+            {/* Top 4 KPI Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
                 <p className="text-xs text-slate-400">Total Devices</p>
                 <p className="text-2xl font-extrabold text-sky-400">{filteredDevices.length}</p>
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                <p className="text-xs text-slate-400">Total Clients</p>
-                <p className="text-2xl font-extrabold text-emerald-400">{allClients.length}</p>
+                <p className="text-xs text-slate-400">Total Franchises</p>
+                <p className="text-2xl font-extrabold text-emerald-400">{allFranchises.length}</p>
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                <p className="text-xs text-slate-400">Total Videos</p>
-                <p className="text-2xl font-extrabold text-amber-400">{filteredVideos.length}</p>
+                <p className="text-xs text-slate-400">Today&apos;s Total Plays</p>
+                <p className="text-2xl font-extrabold text-amber-400">{todayTotalPlays}</p>
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                <p className="text-xs text-slate-400">Ad Plays Logged</p>
+                <p className="text-xs text-slate-400">Total Plays Logged</p>
                 <p className="text-2xl font-extrabold text-white">{filteredPlayLogs.length}</p>
               </div>
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="font-bold flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-emerald-400" /> Complete Play History
-                </h3>
-                <input
-                  type="date"
-                  value={dateFilter}
-                  onChange={(e) => setDateFilter(e.target.value)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs"
-                />
-              </div>
+            {/* Sub-Navigation & Franchise Filter */}
+            {!reportClientVideo && (
+              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMonitoringSubView('clients')}
+                    className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition ${
+                      monitoringSubView === 'clients'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" /> Client Ad Performance ({clientMonitoringRows.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMonitoringSubView('live_map')}
+                    className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition ${
+                      monitoringSubView === 'live_map'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <Radio className="w-4 h-4" /> Live Fleet View ({filteredDevices.length} Autos)
+                  </button>
+                </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={monitoringSourceFilter}
+                    onChange={(e) => setMonitoringSourceFilter(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-950 border border-amber-500/40 text-xs font-semibold text-white outline-none"
+                  >
+                    <option value="ALL">All Franchises &amp; Direct</option>
+                    <option value="OWN_ADMIN">Direct / Super Admin Ads</option>
+                    {franchiseWithCounts.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.full_name} ({f.city}) — {f.clientCount} Clients
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={loadAllData}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-300 cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* VIEW A: CLIENT-WISE SUMMARY LIST (NO RAW VIDEO ID) */}
+            {!reportClientVideo && monitoringSubView === 'clients' && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div>
+                    <h3 className="font-bold text-base text-white">
+                      Client Playback Summary — {cityFilter === 'ALL_INDIA' ? 'All India' : cityFilter}
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      किसी भी क्लाइंट पर क्लिक करके तारीख-वार रिपोर्ट, वन-डे टाइम स्लाइडर और ऑटो लोकेशन मैप देखें
+                    </p>
+                  </div>
+                </div>
+
+                <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="text-slate-400 border-b border-slate-800">
                     <tr>
-                      <th className="py-2">Date &amp; Time</th>
-                      <th className="py-2">City</th>
-                      <th className="py-2">Device ID</th>
-                      <th className="py-2">GPS Coordinates</th>
+                      <th className="py-2.5 pr-3">Client / Business Name</th>
+                      <th className="py-2.5 pr-3">City / Franchise</th>
+                      <th className="py-2.5 pr-3">Today&apos;s Plays</th>
+                      <th className="py-2.5 pr-3">Total Plays</th>
+                      <th className="py-2.5 pr-3">Last Active</th>
+                      <th className="py-2.5">Report &amp; Map</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800">
-                    {filteredPlayLogs.map((l) => (
-                      <tr key={l.id}>
-                        <td className="py-2">{l.played_at ? new Date(l.played_at).toLocaleString() : '-'}</td>
-                        <td className="py-2">{l.city}</td>
-                        <td className="py-2 font-mono">{l.device_id}</td>
-                        <td className="py-2 font-mono">{l.lat}, {l.lng}</td>
+                    {clientMonitoringRows.map((row) => (
+                      <tr
+                        key={row.video.id}
+                        onClick={() => {
+                          setReportClientVideo(row);
+                          setDatePreset('today');
+                          setStartDate(todayStr);
+                          setEndDate(todayStr);
+                          setSelectedHour('all');
+                          setFocusedMapCoords(null);
+                        }}
+                        className="hover:bg-slate-800/60 transition cursor-pointer"
+                      >
+                        <td className="py-3 pr-3">
+                          <p className="font-bold text-amber-400 hover:underline">{row.shopName}</p>
+                          <p className="text-[11px] text-slate-400">{row.ownerName}</p>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <p className="text-slate-200 font-medium">{row.city}</p>
+                          <p className="text-[11px] text-slate-400">{row.sourceLabel}</p>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 font-extrabold">
+                            {row.todayPlays} Plays
+                          </span>
+                        </td>
+                        <td className="py-3 pr-3 font-bold text-white">{row.totalPlays}</td>
+                        <td className="py-3 pr-3 text-xs text-slate-400">
+                          {row.lastPlayedAt ? new Date(row.lastPlayedAt).toLocaleDateString() : 'Not played yet'}
+                        </td>
+                        <td className="py-3">
+                          <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold">
+                            <MapPin className="w-3.5 h-3.5" /> View Report
+                          </span>
+                        </td>
                       </tr>
                     ))}
+                    {clientMonitoringRows.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-400">
+                          No client ads found for this filter.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
-            </div>
+            )}
+
+            {/* VIEW B: DRILL-DOWN CLIENT PERFORMANCE REPORT + SMART 1-DAY TIME BAR + SIDE-BY-SIDE MAP */}
+            {reportClientVideo && (
+              <div className="space-y-5">
+                <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setReportClientVideo(null)}
+                      className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <div>
+                      <h3 className="text-lg font-bold text-amber-400">
+                        Ad Performance Report — {reportClientVideo.shopName}
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Owner: {reportClientVideo.ownerName} • {reportClientVideo.sourceLabel}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-right">
+                    <span className="block text-[11px] text-emerald-300">Selected Range Plays</span>
+                    <span className="text-xl font-extrabold text-white">{filteredReportLogs.length}</span>
+                  </div>
+                </div>
+
+                {/* Custom Date Filter Bar */}
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-slate-400 flex items-center gap-1 mr-1">
+                        <Calendar className="w-4 h-4 text-amber-400" /> Date Filter:
+                      </span>
+                      {[
+                        { id: 'today', label: 'Today' },
+                        { id: '7days', label: 'Last 7 Days' },
+                        { id: 'month', label: 'This Month' },
+                      ].map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => applyDatePreset(p.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                            datePreset === p.id
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-950 text-slate-300 border border-slate-800'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="text-slate-400">From:</label>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => {
+                          setDatePreset('custom');
+                          setStartDate(e.target.value);
+                          if (e.target.value !== endDate) setSelectedHour('all');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                      />
+                      <label className="text-slate-400">To:</label>
+                      <input
+                        type="date"
+                        value={endDate}
+                        onChange={(e) => {
+                          setDatePreset('custom');
+                          setEndDate(e.target.value);
+                          if (startDate !== e.target.value) setSelectedHour('all');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* SMART ONE-DAY TIME BAR */}
+                  {isSingleDaySelected ? (
+                    <div className="pt-3 border-t border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-amber-400 flex items-center gap-1.5">
+                          <Clock className="w-4 h-4" /> Single-Day Hourly Time Bar ({startDate})
+                        </span>
+                        <span className="text-slate-400">
+                          घंटे के हिसाब से लोकेशन देखने के लिए समय चुनें
+                        </span>
+                      </div>
+                      <div className="flex gap-1.5 overflow-x-auto pb-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedHour('all');
+                            setFocusedMapCoords(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 cursor-pointer ${
+                            selectedHour === 'all'
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-950 text-slate-300 border border-slate-800'
+                          }`}
+                        >
+                          All Day ({playLogs.filter((l) => l.video_id === reportClientVideo.video.id && toLocalDateStr(l.played_at) === startDate).length})
+                        </button>
+                        {Array.from({ length: 24 }, (_, hr) => {
+                          const hrCount = playLogs.filter(
+                            (l) =>
+                              l.video_id === reportClientVideo.video.id &&
+                              toLocalDateStr(l.played_at) === startDate &&
+                              new Date(l.played_at).getHours() === hr
+                          ).length;
+                          const label =
+                            hr === 0
+                              ? '12 AM'
+                              : hr < 12
+                              ? `${hr} AM`
+                              : hr === 12
+                              ? '12 PM'
+                              : `${hr - 12} PM`;
+                          return (
+                            <button
+                              key={hr}
+                              type="button"
+                              onClick={() => {
+                                setSelectedHour(String(hr));
+                                setFocusedMapCoords(null);
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer ${
+                                selectedHour === String(hr)
+                                  ? 'bg-sky-500 text-slate-950 font-bold'
+                                  : hrCount > 0
+                                  ? 'bg-slate-800 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-slate-950 text-slate-500 border border-slate-800/60'
+                              }`}
+                            >
+                              {label} {hrCount > 0 ? `(${hrCount})` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-2 border-t border-slate-800 text-xs text-slate-400 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                      Multi-day range selected — Hourly Time Bar automatically disabled for fast performance.
+                    </div>
+                  )}
+                </div>
+
+                {/* Split Layout: Left = Date-Wise Count Table | Right = Auto Route & Pin Map */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
+                    <h4 className="font-bold text-sm text-white mb-3">
+                      Date-Wise Playback Breakdown
+                    </h4>
+                    <table className="w-full text-left text-xs sm:text-sm">
+                      <thead className="text-slate-400 border-b border-slate-800">
+                        <tr>
+                          <th className="py-2">Date</th>
+                          <th className="py-2">Total Plays</th>
+                          <th className="py-2">Autos</th>
+                          <th className="py-2">Location</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800">
+                        {dateWiseSummary.map((dRow) => (
+                          <tr
+                            key={dRow.date}
+                            onClick={() => {
+                              if (dRow.sampleLat && dRow.sampleLng) {
+                                setFocusedMapCoords({
+                                  lat: dRow.sampleLat,
+                                  lng: dRow.sampleLng,
+                                  label: `Date: ${dRow.date} (${dRow.count} plays)`,
+                                });
+                              }
+                            }}
+                            className="hover:bg-slate-800/50 cursor-pointer"
+                          >
+                            <td className="py-2.5 font-semibold text-white">{dRow.date}</td>
+                            <td className="py-2.5">
+                              <span className="px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                                {dRow.count} Plays
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-slate-300">{dRow.devicesUsed.size} Auto(s)</td>
+                            <td className="py-2.5">
+                              {dRow.sampleLat && dRow.sampleLng ? (
+                                <span className="text-amber-400 hover:underline inline-flex items-center gap-1 text-xs font-bold">
+                                  <MapPin className="w-3.5 h-3.5" /> Pin on Map
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 text-xs">No GPS</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {dateWiseSummary.length === 0 && (
+                          <tr>
+                            <td colSpan={4} className="py-8 text-center text-slate-400">
+                              No plays recorded for this selected date/time range.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-emerald-400 flex items-center gap-1.5">
+                        <Navigation className="w-4 h-4" /> Auto Location Pin: {activeReportPin.label}
+                      </span>
+                      <span className="font-mono text-slate-400">
+                        {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
+                      </span>
+                    </div>
+                    <div className="flex-1 min-h-[320px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                      <iframe
+                        title="Client Ad Playback Map"
+                        width="100%"
+                        height="100%"
+                        className="min-h-[320px]"
+                        src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                          Number(activeReportPin.lng) - 0.012
+                        }%2C${Number(activeReportPin.lat) - 0.012}%2C${
+                          Number(activeReportPin.lng) + 0.012
+                        }%2C${Number(activeReportPin.lat) + 0.012}&layer=mapnik&marker=${
+                          activeReportPin.lat
+                        }%2C${activeReportPin.lng}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* VIEW C: LIVE FLEET VIEW (ALL AUTOS WITH FULL ADMIN DETAILS) */}
+            {!reportClientVideo && monitoringSubView === 'live_map' && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                  <h3 className="font-bold text-sm text-emerald-400 flex items-center gap-2">
+                    <Radio className="w-4 h-4" /> Fleet Autos ({filteredDevices.length})
+                  </h3>
+                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto">
+                    {filteredDevices.map((d) => {
+                      const dLastLog = playLogs.find((l) => l.device_id === d.id || l.device_id === d.device_code);
+                      const dLat = d.lat || dLastLog?.lat || 23.1765;
+                      const dLng = d.lng || dLastLog?.lng || 75.7885;
+                      const isSelected = selectedLiveDevice?.id === d.id;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => setSelectedLiveDevice({ ...d, lat: dLat, lng: dLng })}
+                          className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
+                            isSelected
+                              ? 'bg-amber-500/15 border-amber-400'
+                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-sm text-white">
+                              {d.vehicle_no || d.device_code} ({d.city})
+                            </span>
+                            <span
+                              className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
+                                d.status === 'active'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {d.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 mt-1">
+                            Driver: {d.owner_name || '-'} • {d.owner_contact || '-'}
+                          </p>
+                          <p className="text-[11px] font-mono text-amber-400 mt-1">
+                            GPS: {Number(dLat).toFixed(4)}, {Number(dLng).toFixed(4)}
+                          </p>
+                        </button>
+                      );
+                    })}
+                    {filteredDevices.length === 0 && (
+                      <p className="text-xs text-slate-400 py-6 text-center">No devices found.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-amber-400 flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4" />
+                      {selectedLiveDevice
+                        ? `Live Pin: ${selectedLiveDevice.vehicle_no} (${selectedLiveDevice.city} • ${selectedLiveDevice.owner_name})`
+                        : `Live Fleet Map — ${cityFilter === 'ALL_INDIA' ? 'All India' : cityFilter}`}
+                    </span>
+                    <span className="font-mono text-slate-400">
+                      {Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765).toFixed(5)},{' '}
+                      {Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885).toFixed(5)}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                    <iframe
+                      title="Live Admin Fleet Map"
+                      width="100%"
+                      height="100%"
+                      className="min-h-[380px]"
+                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                        Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885) - 0.015
+                      }%2C${Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765) - 0.015}%2C${
+                        Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885) + 0.015
+                      }%2C${Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765) + 0.015}&layer=mapnik&marker=${
+                        selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765
+                      }%2C${selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885}`}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
