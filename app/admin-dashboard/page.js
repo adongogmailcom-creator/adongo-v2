@@ -95,16 +95,23 @@ export default function AdminDashboardPage() {
   });
 
   // 6. MONITORING & PROOF-OF-PLAY STATES
-  const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
+  const [todayStr, setTodayStr] = useState('');
   const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
   const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
   const [reportClientVideo, setReportClientVideo] = useState(null);
   const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
-  const [startDate, setStartDate] = useState(() => toLocalDateStr(new Date()));
-  const [endDate, setEndDate] = useState(() => toLocalDateStr(new Date()));
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
   const [focusedMapCoords, setFocusedMapCoords] = useState(null);
   const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
+
+  useEffect(() => {
+    const today = toLocalDateStr(new Date());
+    setTodayStr(today);
+    setStartDate(today);
+    setEndDate(today);
+  }, []);
 
   const loadAllData = useCallback(async () => {
     setLoading(true);

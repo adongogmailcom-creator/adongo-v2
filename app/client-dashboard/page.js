@@ -48,15 +48,23 @@ export default function ClientDashboardPage() {
   const [cityFleetPins, setCityFleetPins] = useState([]);
 
   // Monitoring & Drill-Down Report States
-  const todayStr = useMemo(() => toLocalDateStr(new Date()), []);
-  const [monitoringSubView, setMonitoringSubView] = useState('ads'); // 'ads' | 'live_map'
-  const [reportVideo, setReportVideo] = useState(null);
-  const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
-  const [startDate, setStartDate] = useState(() => toLocalDateStr(new Date()));
-  const [endDate, setEndDate] = useState(() => toLocalDateStr(new Date()));
-  const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
-  const [focusedMapCoords, setFocusedMapCoords] = useState(null);
-  const [selectedLivePin, setSelectedLivePin] = useState(null);
+  const [todayStr, setTodayStr] = useState('');
+    const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
+    const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
+    const [reportClientVideo, setReportClientVideo] = useState(null);
+    const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
+    const [startDate, setStartDate] = useState('');
+    const [endDate, setEndDate] = useState('');
+    const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
+    const [focusedMapCoords, setFocusedMapCoords] = useState(null);
+    const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
+  
+    useEffect(() => {
+      const today = toLocalDateStr(new Date());
+      setTodayStr(today);
+      setStartDate(today);
+      setEndDate(today);
+    }, []);
 
   // Upgrade Package Modal State
   const [upgradeVideo, setUpgradeVideo] = useState(null);
