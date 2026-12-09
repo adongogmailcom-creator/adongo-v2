@@ -57,10 +57,12 @@ export default function FranchiseDashboardPage() {
   const [showQrModal, setShowQrModal] = useState(false);
   const [qrToken, setQrToken] = useState('');
   const [scannedDeviceCode, setScannedDeviceCode] = useState('');
+  const [generatingQr, setGeneratingQr] = useState(false);
   const [deviceForm, setDeviceForm] = useState({
     vehicle_no: '',
     owner_name: '',
     owner_contact: '',
+    kiosk_pin: '1234',
   });
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [pinModalDevice, setPinModalDevice] = useState(null);
@@ -179,42 +181,70 @@ export default function FranchiseDashboardPage() {
       });
       return;
     }
-    const token = `ADONGO-PAIR://${franchise.id.slice(0, 6).toUpperCase()}-${Date.now().toString().slice(-6)}`;
-    setQrToken(token);
+    setQrToken('');
     setScannedDeviceCode('');
-    setDeviceForm({ vehicle_no: '', owner_name: '', owner_contact: '' });
+    setDeviceForm({
+      vehicle_no: '',
+      owner_name: '',
+      owner_contact: '',
+      kiosk_pin: '1234',
+    });
     setShowQrModal(true);
   };
 
-  const handleSimulateQrScan = () => {
-    setScannedDeviceCode(`ADG-DEV-${Math.floor(1000 + Math.random() * 9000)}`);
-  };
-
-  const handleBindDevice = async (e) => {
+  const handleGenerateDeviceQr = async (e) => {
     e.preventDefault();
+    const cleanPin = (deviceForm.kiosk_pin || '1234').trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      setMsg({ type: 'error', text: 'Kiosk PIN 4 अंकों का होना चाहिए (जैसे 1234)।' });
+      return;
+    }
+
+    setGeneratingQr(true);
+    setMsg({ type: '', text: '' });
+
+    // 1. यूनिक पेयरिंग टोकन बनाएं
+    const token = `ADG-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    const franchiseDisplayName =
+      franchise.business_name || franchise.full_name || `${franchise.city} Franchise`;
+
+    // 2. सारा डेटा अपने आप Supabase के 'devices' टेबल में सेव करें
     const { error } = await supabase.from('devices').insert({
-      device_code: scannedDeviceCode,
+      device_code: token,
+      pairing_token: token,
       franchise_id: franchise.id,
       city: franchise.city,
       vehicle_no: deviceForm.vehicle_no.trim().toUpperCase(),
       owner_name: deviceForm.owner_name.trim(),
       owner_contact: deviceForm.owner_contact.trim(),
-      kiosk_pin: '1234',
-      status: 'active',
-      wifi_status: true,
-      bluetooth_status: true,
-      battery_level: 95,
-      lat: 23.1765,
-      lng: 75.7885,
+      kiosk_pin: cleanPin,
+      status: 'pending',
       last_ping: new Date().toISOString(),
     });
+
+    setGeneratingQr(false);
+
     if (error) {
-      setMsg({ type: 'error', text: error.message });
-    } else {
-      setMsg({ type: 'success', text: `Device ${scannedDeviceCode} paired and added successfully!` });
-      setShowQrModal(false);
-      loadCityData(franchise);
+      setMsg({ type: 'error', text: `Supabase Save Error: ${error.message}` });
+      return;
     }
+
+    // 3. टैबलेट ऐप के लिए QR डेटा तैयार करें और QR दिखाएं
+    const qrPayload = JSON.stringify({
+      franchise_id: franchise.id,
+      franchise_name: franchiseDisplayName,
+      city: franchise.city,
+      kiosk_pin: cleanPin,
+      pairing_token: token,
+    });
+
+    setQrToken(qrPayload);
+    setScannedDeviceCode(token);
+    setMsg({
+      type: 'success',
+      text: `डेटा Supabase में सेव हो गया है! अब टैबलेट से यह QR कोड स्कैन करें।`,
+    });
+    loadCityData(franchise);
   };
 
   const handleToggleDeviceBlock = async (dev) => {
@@ -1579,70 +1609,144 @@ export default function FranchiseDashboardPage() {
         </div>
       )}
 
-      {/* QR PAIRING MODAL */}
+      {/* QR PAIRING MODAL (पहले फॉर्म, फिर Generate QR पर ऑटो-सेव + QR कोड) */}
       {showQrModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sky-400">Pair New E-Rickshaw Tablet</h3>
-              <button onClick={() => setShowQrModal(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <h3 className="font-bold text-sky-400">
+                {!scannedDeviceCode ? 'Add New Device Details' : 'Scan QR on Tablet'}
+              </h3>
+              <button
+                onClick={() => setShowQrModal(false)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {!scannedDeviceCode ? (
-              <div className="text-center space-y-4">
-                <div className="bg-white p-4 rounded-xl inline-block">
-                  <QRCodeSVG value={qrToken} size={180} />
+              <form onSubmit={handleGenerateDeviceQr} className="space-y-3 text-sm">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      City Name (Auto)
+                    </label>
+                    <input
+                      readOnly
+                      value={franchise.city || ''}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Franchise Name (Auto)
+                    </label>
+                    <input
+                      readOnly
+                      value={franchise.business_name || franchise.full_name || franchise.city}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 font-semibold"
+                    />
+                  </div>
                 </div>
-                <p className="text-xs font-mono text-slate-400 break-all">{qrToken}</p>
-                <button
-                  type="button"
-                  onClick={handleSimulateQrScan}
-                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <ScanLine className="w-4 h-4" />
-                  Simulate App QR Scan
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleBindDevice} className="space-y-3 text-sm">
-                <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-bold text-center">
-                  Auto Device ID: {scannedDeviceCode}
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Vehicle No. *
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. MP13ER1234"
+                    value={deviceForm.vehicle_no}
+                    onChange={(e) =>
+                      setDeviceForm({ ...deviceForm, vehicle_no: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 uppercase"
+                  />
                 </div>
-                <input
-                  readOnly
-                  value={franchise.city}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-slate-400"
-                />
-                <input
-                  required
-                  placeholder="Vehicle No. (e.g. MP13ER1234)"
-                  value={deviceForm.vehicle_no}
-                  onChange={(e) => setDeviceForm({ ...deviceForm, vehicle_no: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
-                />
-                <input
-                  required
-                  placeholder="Vehicle Owner Name"
-                  value={deviceForm.owner_name}
-                  onChange={(e) => setDeviceForm({ ...deviceForm, owner_name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
-                />
-                <input
-                  required
-                  placeholder="Owner Contact No. (WhatsApp)"
-                  value={deviceForm.owner_contact}
-                  onChange={(e) => setDeviceForm({ ...deviceForm, owner_contact: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
-                />
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Vehicle Owner / Driver Name *
+                  </label>
+                  <input
+                    required
+                    placeholder="Owner Name"
+                    value={deviceForm.owner_name}
+                    onChange={(e) =>
+                      setDeviceForm({ ...deviceForm, owner_name: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Owner Contact (WhatsApp) *
+                    </label>
+                    <input
+                      required
+                      placeholder="10-digit Mobile"
+                      value={deviceForm.owner_contact}
+                      onChange={(e) =>
+                        setDeviceForm({ ...deviceForm, owner_contact: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Kiosk PIN (4 Digits) *
+                    </label>
+                    <input
+                      required
+                      maxLength={4}
+                      placeholder="1234"
+                      value={deviceForm.kiosk_pin}
+                      onChange={(e) =>
+                        setDeviceForm({ ...deviceForm, kiosk_pin: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 font-mono"
+                    />
+                  </div>
+                </div>
+
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold cursor-pointer"
+                  disabled={generatingQr}
+                  className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-bold flex items-center justify-center gap-2 cursor-pointer mt-2"
                 >
-                  Add &amp; Bind Device
+                  {generatingQr ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" /> Saving &amp; Generating QR...
+                    </>
+                  ) : (
+                    <>
+                      <QrCode className="w-4 h-4" /> Generate QR
+                    </>
+                  )}
                 </button>
               </form>
+            ) : (
+              <div className="text-center space-y-4">
+                <div className="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold">
+                  ✓ Saved in Supabase ({franchise.city} • {deviceForm.vehicle_no.toUpperCase()})
+                </div>
+                <div className="bg-white p-4 rounded-xl inline-block">
+                  <QRCodeSVG value={qrToken} size={190} />
+                </div>
+                <p className="text-xs text-slate-400">
+                  टैबलेट में AdOnGo ऐप खोलकर यह QR स्कैन करें, डिवाइस अपने आप Active हो जाएगा।
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowQrModal(false)}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
             )}
           </div>
         </div>
