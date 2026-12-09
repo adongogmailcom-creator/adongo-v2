@@ -218,7 +218,7 @@ export default function FranchiseDashboardPage() {
       owner_name: deviceForm.owner_name.trim(),
       owner_contact: deviceForm.owner_contact.trim(),
       kiosk_pin: cleanPin,
-      status: 'pending',
+      status: 'inactive',
       last_ping: new Date().toISOString(),
     });
 
