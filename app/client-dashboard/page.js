@@ -51,7 +51,7 @@ export default function ClientDashboardPage() {
   const [todayStr, setTodayStr] = useState('');
     const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
     const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
-    const [reportClientVideo, setReportClientVideo] = useState(null);
+    const [reportMyVideo, setReportMyVideo] = useState(null);
     const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
