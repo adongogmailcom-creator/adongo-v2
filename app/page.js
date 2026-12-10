@@ -18,12 +18,6 @@ import {
   MapPin,
 } from 'lucide-react';
 
-<img
-  src="/logo.png"
-  alt="ADONGO Digital Advertisement"
-  className="h-20 w-auto object-contain rounded-md"
-/>
-
 export default function HomePage() {
   const [inGeoFence, setInGeoFence] = useState(false);
 
@@ -34,15 +28,6 @@ export default function HomePage() {
     return () => clearInterval(interval);
   }, []);
 
-  const handleDownloadApk = () => {
-    const link = document.createElement('a');
-    link.href = '/ADONGO-Kiosk-Player.apk';
-    link.setAttribute('download', 'ADONGO-Kiosk-Player.apk');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
   return (
     <div className="min-h-screen bg-slate-950 text-white flex flex-col">
       {/* Header with ADONGO Monogram + 6 Exact Buttons */}
@@ -50,10 +35,10 @@ export default function HomePage() {
         <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-2.5">
             <img
-  src="/logo.png"
-  alt="ADONGO Digital Advertisement"
-  className="h-20 w-auto object-contain rounded-md"
-/>
+              src="/logo.png"
+              alt="ADONGO Digital Advertisement"
+              className="h-20 w-auto object-contain rounded-md"
+            />
             <div className="leading-tight">
               <span className="text-lg font-extrabold tracking-wide text-white block">ADONGO</span>
               <span className="text-[10px] text-emerald-400 font-medium tracking-wider uppercase">
@@ -98,13 +83,14 @@ export default function HomePage() {
               <UserPlus className="w-4 h-4" />
               New Registration / Sign Up
             </Link>
-            <button
-              onClick={handleDownloadApk}
+            <a
+              href="/ADONGO-Kiosk-Player.apk"
+              download="ADONGO-Kiosk-Player.apk"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-semibold transition cursor-pointer"
             >
               <Download className="w-4 h-4" />
               Download App
-            </button>
+            </a>
           </nav>
         </div>
       </header>
@@ -112,10 +98,10 @@ export default function HomePage() {
       {/* Hero Section */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-12 text-center">
         <img
-  src="/logo.png"
-  alt="ADONGO Digital Advertisement"
-  className="h-20 w-auto object-contain rounded-md"
-/>
+          src="/logo.png"
+          alt="ADONGO Digital Advertisement"
+          className="h-20 w-auto object-contain rounded-md"
+        />
         <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
           ADONGO Digital Advertisement
         </h1>
@@ -123,12 +109,24 @@ export default function HomePage() {
           &ldquo;Grow Up Your Business With Us&rdquo;
         </p>
 
+        {/* Hero Download Button */}
+        <div className="mt-6">
+          <a
+            href="/ADONGO-Kiosk-Player.apk"
+            download="ADONGO-Kiosk-Player.apk"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold text-base shadow-lg transition cursor-pointer"
+          >
+            <Download className="w-5 h-5" />
+            Download ADONGO Kiosk App (APK)
+          </a>
+        </div>
+
         {/* Interactive Animated City Map & Geo-Fence Visual */}
         <div className="mt-10 w-full max-w-3xl bg-slate-900 border border-slate-800 rounded-2xl p-6 relative overflow-hidden">
           <div className="flex items-center justify-between text-xs text-slate-400 mb-4">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
               <MapPin className="w-4 h-4 text-emerald-400" />
-               <AdminMapDashboard />
+              <AdminMapDashboard />
             </span>
             <span
               className={`px-2.5 py-1 rounded-full font-semibold ${
@@ -238,8 +236,11 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-slate-800 text-center text-xs text-slate-500 "suppressHydrationWarning={true}>
-           © 2026 ADONGO Digital Advertisement (adongo.store)
+          <div
+            className="mt-6 pt-4 border-t border-slate-800 text-center text-xs text-slate-500"
+            suppressHydrationWarning={true}
+          >
+            © 2026 ADONGO Digital Advertisement (adongo.store)
           </div>
         </div>
       </footer>
