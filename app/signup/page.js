@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import AuthNav from '@/components/AuthNav';
+import { Turnstile } from '@marsidev/react-turnstile';
 import {
   Building2,
   UserCheck,
@@ -20,18 +21,20 @@ import {
 } from 'lucide-react';
 
 export default function SignUpPage() {
+  const turnstileRef = useRef(null);
   const [role, setRole] = useState('franchise'); // 'franchise' | 'client'
   const [step, setStep] = useState('form'); // 'form' | 'otp' | 'done'
   const [showPass, setShowPass] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
   const [otp, setOtp] = useState('');
   const [resendTimer, setResendTimer] = useState(0);
   const [resending, setResending] = useState(false);
 
-  // Common + Role-specific fields
+  // Common + Role-specific fields (campaign_days default '7' removed)
   const [formData, setFormData] = useState({
     full_name: '',
     business_name: '',
@@ -41,7 +44,7 @@ export default function SignUpPage() {
     city: '',
     requested_devices: 5,
     requested_km: 10,
-    campaign_days: 7,
+    campaign_days: '',
     password: '',
   });
 
@@ -64,6 +67,11 @@ export default function SignUpPage() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    if (name === 'mobile') {
+      const digitsOnly = value.replace(/\D/g, '').slice(0, 10);
+      setFormData((prev) => ({ ...prev, mobile: digitsOnly }));
+      return;
+    }
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
@@ -77,14 +85,32 @@ export default function SignUpPage() {
   const handleBackToForm = () => {
     setStep('form');
     setOtp('');
+    setCaptchaToken('');
     setMessage({ type: '', text: '' });
   };
 
   // Step 1: Send 6-Digit Email OTP via Supabase Auth
   const handleSendOtp = async (e) => {
     e.preventDefault();
+
+    const cleanMobile = formData.mobile.replace(/\D/g, '');
+    if (cleanMobile.length !== 10) {
+      setMessage({ type: 'error', text: 'Please enter a valid 10-digit Mobile Number (WhatsApp).' });
+      return;
+    }
+
+    if (role === 'client' && !formData.campaign_days) {
+      setMessage({ type: 'error', text: 'Please select Campaign Duration (Days).' });
+      return;
+    }
+
     if (!termsAccepted) {
       setMessage({ type: 'error', text: 'Please read and accept the Terms & Conditions first.' });
+      return;
+    }
+
+    if (!captchaToken) {
+      setMessage({ type: 'error', text: 'Please complete the security captcha verification first.' });
       return;
     }
 
@@ -95,9 +121,11 @@ export default function SignUpPage() {
       email: formData.email.trim(),
       password: formData.password,
       options: {
+        captchaToken,
         data: {
           role,
-          full_name: formData.full_name,
+          full_name: formData.full_name.trim(),
+          mobile: cleanMobile,
         },
       },
     });
@@ -106,6 +134,8 @@ export default function SignUpPage() {
 
     if (error) {
       setMessage({ type: 'error', text: error.message });
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -146,6 +176,13 @@ export default function SignUpPage() {
   // Step 2: Verify 6-Digit OTP and Save Profile with status='pending'
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
+
+    const cleanMobile = formData.mobile.replace(/\D/g, '');
+    if (cleanMobile.length !== 10) {
+      setMessage({ type: 'error', text: 'Valid 10-digit Mobile Number is mandatory.' });
+      return;
+    }
+
     setLoading(true);
     setMessage({ type: '', text: '' });
 
@@ -174,14 +211,14 @@ export default function SignUpPage() {
       full_name: formData.full_name.trim(),
       business_name: role === 'client' ? formData.business_name.trim() : null,
       shop_category: role === 'client' ? formData.shop_category.trim() : null,
-      mobile: formData.mobile.trim(),
+      mobile: cleanMobile,
       email: formData.email.trim(),
       city: formData.city.trim(),
       requested_devices: Number(formData.requested_devices) || 1,
       approved_devices: 0,
       requested_km: role === 'franchise' ? Number(formData.requested_km) || 0 : 0,
       approved_km: 0,
-      campaign_days: role === 'client' ? Number(formData.campaign_days) || 7 : 0,
+      campaign_days: role === 'client' ? Number(formData.campaign_days) || null : null,
       terms_accepted: true,
       status: 'pending',
     };
@@ -276,11 +313,14 @@ export default function SignUpPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">Mobile Number (WhatsApp) *</label>
+                  <label className="block text-xs text-slate-300 mb-1">Mobile Number (10 Digits WhatsApp) *</label>
                   <input
                     type="tel"
                     name="mobile"
                     required
+                    maxLength={10}
+                    pattern="[0-9]{10}"
+                    title="Please enter a valid 10-digit mobile number"
                     placeholder="10-digit number"
                     value={formData.mobile}
                     onChange={handleChange}
@@ -372,10 +412,12 @@ export default function SignUpPage() {
                     <label className="block text-xs text-slate-300 mb-1">Campaign Duration (Days) *</label>
                     <select
                       name="campaign_days"
+                      required
                       value={formData.campaign_days}
                       onChange={handleChange}
                       className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm outline-none focus:border-emerald-400"
                     >
+                      <option value="">Select Duration (Days)</option>
                       {[7, 14, 21, 28, 35, 42, 56, 84, 182, 364].map((d) => (
                         <option key={d} value={d}>
                           {d} Days
@@ -431,9 +473,21 @@ export default function SignUpPage() {
                 </label>
               </div>
 
+              {/* Cloudflare Turnstile Captcha */}
+              <div className="flex justify-center pt-1">
+                <Turnstile
+                  ref={turnstileRef}
+                  siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+                  onSuccess={(token) => setCaptchaToken(token)}
+                  onExpire={() => setCaptchaToken('')}
+                  onError={() => setCaptchaToken('')}
+                  options={{ theme: 'dark' }}
+                />
+              </div>
+
               <button
                 type="submit"
-                disabled={!termsAccepted || loading}
+                disabled={!termsAccepted || !captchaToken || loading}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}

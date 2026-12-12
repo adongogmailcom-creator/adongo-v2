@@ -32,6 +32,7 @@ import {
   Navigation,
   ArrowLeft,
   Radio,
+  RefreshCw,
 } from 'lucide-react';
 
 // Helper: Get YYYY-MM-DD in local timezone
@@ -52,6 +53,7 @@ export default function AdminDashboardPage() {
   const [cityFilter, setCityFilter] = useState('ALL_INDIA');
   const [clientSourceFilter, setClientSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
   const [loading, setLoading] = useState(false);
+  const [refreshingMap, setRefreshingMap] = useState(false);
   const [msg, setMsg] = useState({ type: '', text: '' });
 
   // Data states
@@ -102,7 +104,7 @@ export default function AdminDashboardPage() {
   const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
+  const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23'
   const [focusedMapCoords, setFocusedMapCoords] = useState(null);
   const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
 
@@ -126,12 +128,29 @@ export default function AdminDashboardPage() {
 
     if (pRes.data) setProfiles(pRes.data);
     if (eRes.data) setExpansionRequests(eRes.data);
-    if (dRes.data) setDevices(dRes.data);
+    if (dRes.data) {
+      setDevices(dRes.data);
+      setSelectedLiveDevice((prev) => {
+        if (!prev) return null;
+        const updated = dRes.data.find((x) => x.id === prev.id);
+        return updated ? { ...updated, lat: updated.lat || prev.lat, lng: updated.lng || prev.lng } : prev;
+      });
+    }
     if (vRes.data) setVideos(vRes.data);
     if (cRes.data) setCampaigns(cRes.data);
     if (lRes.data) setPlayLogs(lRes.data);
     setLoading(false);
   }, []);
+
+  // Manual Refresh Handler for Live Map Coordinates
+  const handleRefreshMap = async () => {
+    if (refreshingMap) return;
+    setRefreshingMap(true);
+    setFocusedMapCoords(null);
+    await loadAllData();
+    setRefreshingMap(false);
+    setMsg({ type: 'success', text: 'Live GPS location refreshed!' });
+  };
 
   useEffect(() => {
     const checkAdmin = async () => {
@@ -478,6 +497,12 @@ export default function AdminDashboardPage() {
   // Action: Admin Add Video + Auto-Create Client Account
   const handleAddVideo = async (e) => {
     e.preventDefault();
+    const cleanMobile = videoForm.mobile.replace(/\D/g, '');
+    if (cleanMobile.length !== 10) {
+      setMsg({ type: 'error', text: 'कृपया क्लाइंट का 10 अंकों का सही मोबाइल नंबर दर्ज करें।' });
+      return;
+    }
+
     if (!videoFile) {
       setMsg({ type: 'error', text: 'कृपया पहले एक MP4 वीडियो फाइल चुनें।' });
       return;
@@ -496,7 +521,7 @@ export default function AdminDashboardPage() {
           business_name: videoForm.shop_name,
           shop_category: videoForm.shop_category,
           city: videoForm.city,
-          mobile: videoForm.mobile,
+          mobile: cleanMobile,
         }),
       });
 
@@ -534,7 +559,7 @@ export default function AdminDashboardPage() {
         shop_name: videoForm.shop_name,
         shop_category: videoForm.shop_category,
         email: videoForm.email.trim().toLowerCase(),
-        mobile: videoForm.mobile,
+        mobile: cleanMobile,
         video_url: urlData.publicUrl,
         duration_sec: Number(videoForm.duration_sec),
         package_days: Number(videoForm.package_days),
@@ -776,9 +801,13 @@ export default function AdminDashboardPage() {
                   />
                   <input
                     required
-                    placeholder="Client Mobile Number"
+                    type="tel"
+                    maxLength={10}
+                    pattern="[0-9]{10}"
+                    title="10 अंकों का मोबाइल नंबर डालें"
+                    placeholder="Client Mobile (10 Digits) *"
                     value={videoForm.mobile}
-                    onChange={(e) => setVideoForm({ ...videoForm, mobile: e.target.value })}
+                    onChange={(e) => setVideoForm({ ...videoForm, mobile: e.target.value.replace(/\D/g, '') })}
                     className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
                   />
                   <input
@@ -1100,7 +1129,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 3: APPROVALS */}
+        {/* TAB 3: APPROVALS (WITH CLEAR MOBILE NUMBER DISPLAY) */}
         {activeTab === 'approvals' && (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
             <div className="flex flex-wrap gap-2">
@@ -1143,9 +1172,28 @@ export default function AdminDashboardPage() {
                     key={f.id}
                     className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4"
                   >
-                    <div className="text-xs sm:text-sm space-y-1">
-                      <p className="font-bold text-white">{f.full_name} ({f.city})</p>
-                      <p className="text-slate-400">{f.email} | {f.mobile}</p>
+                    <div className="text-xs sm:text-sm space-y-1.5">
+                      <p className="font-bold text-white text-base">
+                        {f.full_name} <span className="text-amber-400">({f.city})</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-3 text-slate-300">
+                        <span>Email: <strong>{f.email}</strong></span>
+                        <span>•</span>
+                        {f.mobile ? (
+                          <a
+                            href={`https://wa.me/91${f.mobile}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold hover:underline"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> Mobile: {f.mobile}
+                          </a>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold">
+                            Mobile: Not Provided
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <label className="text-slate-400">Devices:</label>
@@ -1199,39 +1247,47 @@ export default function AdminDashboardPage() {
                       r.request_type === (approvalSubTab === 'device_expansion' ? 'device' : 'area') &&
                       matchesCity(r.city)
                   )
-                  .map((r) => (
-                    <div
-                      key={r.id}
-                      className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm"
-                    >
-                      <div>
-                        <p className="font-bold">City: {r.city}</p>
-                        <p className="text-slate-400">Requested Extra {r.request_type.toUpperCase()}: {r.requested_value}</p>
+                  .map((r) => {
+                    const reqFranchise = profiles.find((p) => p.id === r.franchise_id);
+                    return (
+                      <div
+                        key={r.id}
+                        className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm"
+                      >
+                        <div>
+                          <p className="font-bold">
+                            City: {r.city} {reqFranchise ? `— ${reqFranchise.full_name}` : ''}
+                          </p>
+                          <p className="text-slate-400">
+                            Requested Extra {r.request_type.toUpperCase()}: {r.requested_value}
+                            {reqFranchise?.mobile ? ` • Mobile: ${reqFranchise.mobile}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            defaultValue={r.requested_value}
+                            onChange={(e) =>
+                              setEditMap((prev) => ({ ...prev, [r.id]: { val: e.target.value } }))
+                            }
+                            className="w-20 px-2 py-1 rounded bg-slate-900 border border-slate-700"
+                          />
+                          <button
+                            onClick={() => handleExpansionApproval(r, 'approved')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            onClick={() => handleExpansionApproval(r, 'rejected')}
+                            className="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          defaultValue={r.requested_value}
-                          onChange={(e) =>
-                            setEditMap((prev) => ({ ...prev, [r.id]: { val: e.target.value } }))
-                          }
-                          className="w-20 px-2 py-1 rounded bg-slate-900 border border-slate-700"
-                        />
-                        <button
-                          onClick={() => handleExpansionApproval(r, 'approved')}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold cursor-pointer"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => handleExpansionApproval(r, 'rejected')}
-                          className="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -1280,14 +1336,18 @@ export default function AdminDashboardPage() {
                       {f.deviceCount} / {f.approved_devices} Dev • {f.approved_km} KM
                     </td>
                     <td className="py-2.5 pr-3">
-                      <a
-                        href={`https://wa.me/91${f.mobile}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" /> {f.mobile}
-                      </a>
+                      {f.mobile ? (
+                        <a
+                          href={`https://wa.me/91${f.mobile}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> {f.mobile}
+                        </a>
+                      ) : (
+                        <span className="text-slate-500">No Mobile</span>
+                      )}
                     </td>
                     <td className="py-2.5 pr-3 uppercase font-bold text-xs">{f.status}</td>
                     <td className="py-2.5 flex items-center gap-2">
@@ -1423,7 +1483,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 6: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + LIVE FLEET MAP) */}
+        {/* TAB 6: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + LIVE FLEET MAP WITH REFRESH) */}
         {activeTab === 'monitoring' && (
           <div className="space-y-5">
             {/* Top 4 KPI Cards */}
@@ -1500,7 +1560,7 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {/* VIEW A: CLIENT-WISE SUMMARY LIST (NO RAW VIDEO ID) */}
+            {/* VIEW A: CLIENT-WISE SUMMARY LIST */}
             {!reportClientVideo && monitoringSubView === 'clients' && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -1787,16 +1847,28 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-bold text-emerald-400 flex items-center gap-1.5">
-                        <Navigation className="w-4 h-4" /> Auto Location Pin: {activeReportPin.label}
+                        <Navigation className="w-4 h-4" /> {activeReportPin.label}
                       </span>
-                      <span className="font-mono text-slate-400">
-                        {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-400">
+                          {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRefreshMap}
+                          disabled={refreshingMap}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                          {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                        </button>
+                      </div>
                     </div>
                     <div className="flex-1 min-h-[320px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
                       <iframe
+                        key={`${activeReportPin.lat}-${activeReportPin.lng}`}
                         title="Client Ad Playback Map"
                         width="100%"
                         height="100%"
@@ -1815,7 +1887,7 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {/* VIEW C: LIVE FLEET VIEW (ALL AUTOS WITH FULL ADMIN DETAILS) */}
+            {/* VIEW C: LIVE FLEET VIEW (ALL AUTOS WITH REFRESH BUTTON) */}
             {!reportClientVideo && monitoringSubView === 'live_map' && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
@@ -1869,20 +1941,32 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-amber-400 flex items-center gap-1.5">
                       <MapPin className="w-4 h-4" />
                       {selectedLiveDevice
                         ? `Live Pin: ${selectedLiveDevice.vehicle_no} (${selectedLiveDevice.city} • ${selectedLiveDevice.owner_name})`
                         : `Live Fleet Map — ${cityFilter === 'ALL_INDIA' ? 'All India' : cityFilter}`}
                     </span>
-                    <span className="font-mono text-slate-400">
-                      {Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765).toFixed(5)},{' '}
-                      {Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885).toFixed(5)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-slate-400">
+                        {Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765).toFixed(5)},{' '}
+                        {Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885).toFixed(5)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRefreshMap}
+                        disabled={refreshingMap}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                        {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                      </button>
+                    </div>
                   </div>
                   <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
                     <iframe
+                      key={`${selectedLiveDevice?.id || filteredDevices[0]?.id}-${selectedLiveDevice?.lat || filteredDevices[0]?.lat}-${selectedLiveDevice?.lng || filteredDevices[0]?.lng}`}
                       title="Live Admin Fleet Map"
                       width="100%"
                       height="100%"

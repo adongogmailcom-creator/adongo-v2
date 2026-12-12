@@ -1,28 +1,43 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import AuthNav from '@/components/AuthNav';
 import { ShieldAlert, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Turnstile } from '@marsidev/react-turnstile';
 
 export default function AdminLoginPage() {
   const router = useRouter();
+  const turnstileRef = useRef(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
   const [message, setMessage] = useState({ type: '', text: '' });
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (!captchaToken) {
+      setMessage({ type: 'error', text: 'Please complete the security captcha first.' });
+      return;
+    }
+
     setLoading(true);
     setMessage({ type: '', text: '' });
 
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+      options: { captchaToken },
+    });
+
     if (error) {
       setMessage({ type: 'error', text: error.message });
       setLoading(false);
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -36,6 +51,8 @@ export default function AdminLoginPage() {
       await supabase.auth.signOut();
       setMessage({ type: 'error', text: 'Access Denied! Only Super Admin can log in here.' });
       setLoading(false);
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -47,9 +64,20 @@ export default function AdminLoginPage() {
       setMessage({ type: 'error', text: 'Please enter your Admin Email first.' });
       return;
     }
-   const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    if (!captchaToken) {
+      setMessage({ type: 'error', text: 'Please verify the captcha before resetting password.' });
+      return;
+    }
+
+    setLoading(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${window.location.origin}/reset-password`,
+      captchaToken,
     });
+    setLoading(false);
+    setCaptchaToken('');
+    turnstileRef.current?.reset();
+
     if (error) {
       setMessage({ type: 'error', text: error.message });
     } else {
@@ -116,9 +144,20 @@ export default function AdminLoginPage() {
               </div>
             </div>
 
+            <div className="flex justify-center pt-1">
+              <Turnstile
+                ref={turnstileRef}
+                siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+                onSuccess={(token) => setCaptchaToken(token)}
+                onExpire={() => setCaptchaToken('')}
+                onError={() => setCaptchaToken('')}
+                options={{ theme: 'dark' }}
+              />
+            </div>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !captchaToken}
               className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}

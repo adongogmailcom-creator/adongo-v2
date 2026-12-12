@@ -38,6 +38,7 @@ import {
   Navigation,
   ArrowLeft,
   Radio,
+  RefreshCw,
 } from 'lucide-react';
 
 // Helper: Get YYYY-MM-DD in local timezone
@@ -56,6 +57,7 @@ export default function FranchiseDashboardPage() {
   const [franchise, setFranchise] = useState(null);
   const [activeTab, setActiveTab] = useState('devices');
   const [msg, setMsg] = useState({ type: '', text: '' });
+  const [refreshingMap, setRefreshingMap] = useState(false);
 
   // Data States (Strictly City-Scoped)
   const [devices, setDevices] = useState([]);
@@ -117,22 +119,22 @@ export default function FranchiseDashboardPage() {
 
   // 7. MONITORING & PROOF-OF-PLAY STATES
   const [todayStr, setTodayStr] = useState('');
-    const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
-    const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
-    const [reportClientVideo, setReportClientVideo] = useState(null);
-    const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
-    const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
-    const [focusedMapCoords, setFocusedMapCoords] = useState(null);
-    const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
-  
-    useEffect(() => {
-      const today = toLocalDateStr(new Date());
-      setTodayStr(today);
-      setStartDate(today);
-      setEndDate(today);
-    }, []);
+  const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
+  const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL');
+  const [reportClientVideo, setReportClientVideo] = useState(null);
+  const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [selectedHour, setSelectedHour] = useState('all');
+  const [focusedMapCoords, setFocusedMapCoords] = useState(null);
+  const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
+
+  useEffect(() => {
+    const today = toLocalDateStr(new Date());
+    setTodayStr(today);
+    setStartDate(today);
+    setEndDate(today);
+  }, []);
 
   // 8. Expansion Request States
   const [expForm, setExpForm] = useState({
@@ -158,7 +160,16 @@ export default function FranchiseDashboardPage() {
       supabase.from('expansion_requests').select('*').eq('franchise_id', prof.id).order('created_at', { ascending: false }),
     ]);
 
-    if (dRes.data) setDevices(dRes.data);
+    if (dRes.data) {
+      setDevices(dRes.data);
+      // Update selected device live coords if open
+      setSelectedDevice((prev) => (prev ? dRes.data.find((x) => x.id === prev.id) || prev : null));
+      setSelectedLiveDevice((prev) => {
+        if (!prev) return null;
+        const updated = dRes.data.find((x) => x.id === prev.id);
+        return updated ? { ...updated, lat: updated.lat || prev.lat, lng: updated.lng || prev.lng } : prev;
+      });
+    }
     if (gRes.data) setGroups(gRes.data);
     if (gmRes.data) setGroupMembers(gmRes.data);
     if (cRes.data) setClients(cRes.data);
@@ -177,6 +188,16 @@ export default function FranchiseDashboardPage() {
     if (logRes.data) setPlayLogs(logRes.data);
     if (reqRes.data) setMyRequests(reqRes.data);
   }, []);
+
+  // Manual Refresh Handler for Live Map Coordinates
+  const handleRefreshMap = async () => {
+    if (!franchise || refreshingMap) return;
+    setRefreshingMap(true);
+    setFocusedMapCoords(null);
+    await loadCityData(franchise);
+    setRefreshingMap(false);
+    setMsg({ type: 'success', text: 'Live GPS location refreshed!' });
+  };
 
   useEffect(() => {
     const checkFranchise = async () => {
@@ -244,12 +265,12 @@ export default function FranchiseDashboardPage() {
       d.setDate(d.getDate() - 6);
       setStartDate(toLocalDateStr(d));
       setEndDate(end);
-      setSelectedHour('all'); // Multi-day disables time bar
+      setSelectedHour('all');
     } else if (preset === 'month') {
       const d = new Date(now.getFullYear(), now.getMonth(), 1);
       setStartDate(toLocalDateStr(d));
       setEndDate(end);
-      setSelectedHour('all'); // Multi-day disables time bar
+      setSelectedHour('all');
     }
   };
 
@@ -335,6 +356,12 @@ export default function FranchiseDashboardPage() {
 
   const handleGenerateDeviceQr = async (e) => {
     e.preventDefault();
+    const cleanPhone = deviceForm.owner_contact.replace(/\D/g, '');
+    if (cleanPhone.length !== 10) {
+      setMsg({ type: 'error', text: 'कृपया 10 अंकों का सही मोबाइल नंबर दर्ज करें।' });
+      return;
+    }
+
     const cleanPin = (deviceForm.kiosk_pin || '1234').trim();
     if (!/^\d{4}$/.test(cleanPin)) {
       setMsg({ type: 'error', text: 'Kiosk PIN 4 अंकों का होना चाहिए (जैसे 1234)।' });
@@ -355,7 +382,7 @@ export default function FranchiseDashboardPage() {
       city: franchise.city,
       vehicle_no: deviceForm.vehicle_no.trim().toUpperCase(),
       owner_name: deviceForm.owner_name.trim(),
-      owner_contact: deviceForm.owner_contact.trim(),
+      owner_contact: cleanPhone,
       kiosk_pin: cleanPin,
       status: 'inactive',
       last_ping: new Date().toISOString(),
@@ -491,6 +518,12 @@ export default function FranchiseDashboardPage() {
 
   const handleAddVideo = async (e) => {
     e.preventDefault();
+    const cleanMobile = videoForm.mobile.replace(/\D/g, '');
+    if (cleanMobile.length !== 10) {
+      setMsg({ type: 'error', text: 'कृपया क्लाइंट का 10 अंकों का सही मोबाइल नंबर दर्ज करें।' });
+      return;
+    }
+
     if (!videoFile) {
       setMsg({ type: 'error', text: 'कृपया पहले एक MP4 वीडियो फाइल चुनें।' });
       return;
@@ -509,7 +542,7 @@ export default function FranchiseDashboardPage() {
           business_name: videoForm.shop_name,
           shop_category: videoForm.shop_category,
           city: franchise.city,
-          mobile: videoForm.mobile,
+          mobile: cleanMobile,
         }),
       });
 
@@ -548,7 +581,7 @@ export default function FranchiseDashboardPage() {
         shop_name: videoForm.shop_name,
         shop_category: videoForm.shop_category,
         email: videoForm.email.trim().toLowerCase(),
-        mobile: videoForm.mobile,
+        mobile: cleanMobile,
         video_url: urlData.publicUrl,
         duration_sec: Number(videoForm.duration_sec),
         package_days: Number(videoForm.package_days),
@@ -935,19 +968,36 @@ export default function FranchiseDashboardPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl overflow-hidden border border-slate-800 min-h-[260px] bg-slate-950">
-                  <iframe
-                    title="OpenStreetMap Live Location"
-                    width="100%"
-                    height="280"
-                    src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-                      Number(selectedDevice.lng || 75.7885) - 0.01
-                    }%2C${Number(selectedDevice.lat || 23.1765) - 0.01}%2C${
-                      Number(selectedDevice.lng || 75.7885) + 0.01
-                    }%2C${Number(selectedDevice.lat || 23.1765) + 0.01}&layer=mapnik&marker=${
-                      selectedDevice.lat || 23.1765
-                    }%2C${selectedDevice.lng || 75.7885}`}
-                  />
+                <div className="flex flex-col space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-sky-400 flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5" /> Live Device Location ({Number(selectedDevice.lat || 23.1765).toFixed(4)}, {Number(selectedDevice.lng || 75.7885).toFixed(4)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRefreshMap}
+                      disabled={refreshingMap}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                      {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                    </button>
+                  </div>
+                  <div className="rounded-xl overflow-hidden border border-slate-800 min-h-[260px] bg-slate-950">
+                    <iframe
+                      key={`${selectedDevice.id}-${selectedDevice.lat}-${selectedDevice.lng}`}
+                      title="OpenStreetMap Live Location"
+                      width="100%"
+                      height="260"
+                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                        Number(selectedDevice.lng || 75.7885) - 0.01
+                      }%2C${Number(selectedDevice.lat || 23.1765) - 0.01}%2C${
+                        Number(selectedDevice.lng || 75.7885) + 0.01
+                      }%2C${Number(selectedDevice.lat || 23.1765) + 0.01}&layer=mapnik&marker=${
+                        selectedDevice.lat || 23.1765
+                      }%2C${selectedDevice.lng || 75.7885}`}
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -1081,9 +1131,13 @@ export default function FranchiseDashboardPage() {
                   />
                   <input
                     required
-                    placeholder="Client Mobile"
+                    type="tel"
+                    maxLength={10}
+                    pattern="[0-9]{10}"
+                    title="10 अंकों का मोबाइल नंबर डालें"
+                    placeholder="Client Mobile (10 Digits) *"
                     value={videoForm.mobile}
-                    onChange={(e) => setVideoForm({ ...videoForm, mobile: e.target.value })}
+                    onChange={(e) => setVideoForm({ ...videoForm, mobile: e.target.value.replace(/\D/g, '') })}
                     className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
                   />
                   <input
@@ -1454,7 +1508,7 @@ export default function FranchiseDashboardPage() {
                 <div key={c.id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
                   <div>
                     <p className="font-bold">{c.business_name} — {c.full_name}</p>
-                    <p className="text-slate-400">{c.shop_category} | {c.mobile} | {c.campaign_days} Days</p>
+                    <p className="text-slate-400">{c.shop_category} | {c.mobile || 'No Mobile'} | {c.campaign_days} Days</p>
                   </div>
                   <div className="flex gap-2">
                     <button
@@ -1535,14 +1589,18 @@ export default function FranchiseDashboardPage() {
                       </button>
                     </td>
                     <td className="py-2.5">
-                      <a
-                        href={`https://wa.me/91${c.mobile}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" /> {c.mobile}
-                      </a>
+                      {c.mobile ? (
+                        <a
+                          href={`https://wa.me/91${c.mobile}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-emerald-400 hover:underline"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> {c.mobile}
+                        </a>
+                      ) : (
+                        <span className="text-slate-500">No Mobile</span>
+                      )}
                     </td>
                     <td className="py-2.5 uppercase font-bold text-xs">{c.status}</td>
                     <td className="py-2.5 flex flex-wrap items-center gap-2">
@@ -1640,7 +1698,7 @@ export default function FranchiseDashboardPage() {
               </div>
             )}
 
-            {/* VIEW A: CLIENT-WISE SUMMARY LIST (NO RAW VIDEO ID, CLICK TO OPEN REPORT & MAP) */}
+            {/* VIEW A: CLIENT-WISE SUMMARY LIST */}
             {!reportClientVideo && monitoringSubView === 'clients' && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -1797,7 +1855,7 @@ export default function FranchiseDashboardPage() {
                     </div>
                   </div>
 
-                  {/* SMART ONE-DAY TIME BAR (Enabled ONLY when startDate === endDate) */}
+                  {/* SMART ONE-DAY TIME BAR */}
                   {isSingleDaySelected ? (
                     <div className="pt-3 border-t border-slate-800 space-y-2">
                       <div className="flex items-center justify-between text-xs">
@@ -1928,18 +1986,30 @@ export default function FranchiseDashboardPage() {
                     </table>
                   </div>
 
-                  {/* Right: Side-by-Side Auto Pin-Point Map */}
+                  {/* Right: Side-by-Side Auto Pin-Point Map with Refresh Button */}
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-bold text-emerald-400 flex items-center gap-1.5">
-                        <Navigation className="w-4 h-4" /> Auto Location Pin: {activeReportPin.label}
+                        <Navigation className="w-4 h-4" /> {activeReportPin.label}
                       </span>
-                      <span className="font-mono text-slate-400">
-                        {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-400">
+                          {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRefreshMap}
+                          disabled={refreshingMap}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                          {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                        </button>
+                      </div>
                     </div>
                     <div className="flex-1 min-h-[320px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
                       <iframe
+                        key={`${activeReportPin.lat}-${activeReportPin.lng}`}
                         title="Client Ad Playback Map"
                         width="100%"
                         height="100%"
@@ -1954,14 +2024,14 @@ export default function FranchiseDashboardPage() {
                       />
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      * किसी भी तारीख पर क्लिक करने से उस दिन की ऑटो लोकेशन दाईं तरफ़ मैप पर पिन-पॉइंट हो जाएगी।
+                      किसी भी तारीख पर क्लिक करने से उस दिन की ऑटो लोकेशन दाईं तरफ़ मैप पर पिन-पॉइंट हो जाएगी।
                     </p>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* VIEW C: LIVE FLEET MAP TAB (ALL CITY AUTOS & LIVE PINS) */}
+            {/* VIEW C: LIVE FLEET MAP TAB (ALL CITY AUTOS & LIVE PINS + REFRESH BUTTON) */}
             {!reportClientVideo && monitoringSubView === 'live_map' && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Left List of City Autos */}
@@ -2015,20 +2085,32 @@ export default function FranchiseDashboardPage() {
 
                 {/* Right Live Map */}
                 <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-sky-400 flex items-center gap-1.5">
                       <MapPin className="w-4 h-4" />
                       {selectedLiveDevice
                         ? `Live Pin: ${selectedLiveDevice.vehicle_no} (${selectedLiveDevice.owner_name})`
                         : `Live Fleet Map — ${franchise.city}`}
                     </span>
-                    <span className="font-mono text-slate-400">
-                      {Number(selectedLiveDevice?.lat || devices[0]?.lat || 23.1765).toFixed(5)},{' '}
-                      {Number(selectedLiveDevice?.lng || devices[0]?.lng || 75.7885).toFixed(5)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-slate-400">
+                        {Number(selectedLiveDevice?.lat || devices[0]?.lat || 23.1765).toFixed(5)},{' '}
+                        {Number(selectedLiveDevice?.lng || devices[0]?.lng || 75.7885).toFixed(5)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRefreshMap}
+                        disabled={refreshingMap}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                        {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                      </button>
+                    </div>
                   </div>
                   <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
                     <iframe
+                      key={`${selectedLiveDevice?.id || devices[0]?.id}-${selectedLiveDevice?.lat || devices[0]?.lat}-${selectedLiveDevice?.lng || devices[0]?.lng}`}
                       title="Live City Fleet Map"
                       width="100%"
                       height="100%"
@@ -2241,10 +2323,13 @@ export default function FranchiseDashboardPage() {
                     </label>
                     <input
                       required
+                      type="tel"
+                      maxLength={10}
+                      pattern="[0-9]{10}"
                       placeholder="10-digit Mobile"
                       value={deviceForm.owner_contact}
                       onChange={(e) =>
-                        setDeviceForm({ ...deviceForm, owner_contact: e.target.value })
+                        setDeviceForm({ ...deviceForm, owner_contact: e.target.value.replace(/\D/g, '') })
                       }
                       className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700"
                     />

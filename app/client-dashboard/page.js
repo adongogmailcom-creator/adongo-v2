@@ -21,6 +21,7 @@ import {
   Navigation,
   ArrowLeft,
   Radio,
+  RefreshCw,
 } from 'lucide-react';
 
 // Helper: Get YYYY-MM-DD in local timezone
@@ -40,6 +41,7 @@ export default function ClientDashboardPage() {
   const [activeTab, setActiveTab] = useState('add_video'); // add_video | monitoring
   const [msg, setMsg] = useState({ type: '', text: '' });
   const [submitting, setSubmitting] = useState(false);
+  const [refreshingMap, setRefreshingMap] = useState(false);
   const [showVideoList, setShowVideoList] = useState(false);
 
   // Client-only Data (Strictly NO driver name, mobile, or vehicle_no)
@@ -49,22 +51,21 @@ export default function ClientDashboardPage() {
 
   // Monitoring & Drill-Down Report States
   const [todayStr, setTodayStr] = useState('');
-    const [monitoringSubView, setMonitoringSubView] = useState('clients'); // 'clients' | 'live_map'
-    const [monitoringSourceFilter, setMonitoringSourceFilter] = useState('ALL'); // ALL | OWN_ADMIN | <franchise_id>
-    const [reportVideo, setReportVideo] = useState(null);
-    const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
-    const [startDate, setStartDate] = useState('');
-    const [endDate, setEndDate] = useState('');
-    const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23' (Active ONLY when startDate === endDate)
-    const [focusedMapCoords, setFocusedMapCoords] = useState(null);
-    const [selectedLiveDevice, setSelectedLiveDevice] = useState(null);
-  
-    useEffect(() => {
-      const today = toLocalDateStr(new Date());
-      setTodayStr(today);
-      setStartDate(today);
-      setEndDate(today);
-    }, []);
+  const [monitoringSubView, setMonitoringSubView] = useState('ads'); // 'ads' | 'live_map'
+  const [reportVideo, setReportVideo] = useState(null);
+  const [datePreset, setDatePreset] = useState('today'); // 'today' | '7days' | 'month' | 'custom'
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [selectedHour, setSelectedHour] = useState('all'); // 'all' | '0'..'23'
+  const [focusedMapCoords, setFocusedMapCoords] = useState(null);
+  const [selectedLivePin, setSelectedLivePin] = useState(null);
+
+  useEffect(() => {
+    const today = toLocalDateStr(new Date());
+    setTodayStr(today);
+    setStartDate(today);
+    setEndDate(today);
+  }, []);
 
   // Upgrade Package Modal State
   const [upgradeVideo, setUpgradeVideo] = useState(null);
@@ -111,6 +112,11 @@ export default function ClientDashboardPage() {
     }));
     setCityFleetPins(anonymizedAutos);
 
+    setSelectedLivePin((prev) => {
+      if (!prev) return null;
+      return anonymizedAutos.find((x) => x.id === prev.id) || prev;
+    });
+
     if (clientVideos.length > 0) {
       const videoIds = clientVideos.map((v) => v.id);
       const { data: logData } = await supabase
@@ -125,6 +131,16 @@ export default function ClientDashboardPage() {
       setMyPlayLogs([]);
     }
   }, []);
+
+  // Manual Refresh Handler for Live Map Coordinates
+  const handleRefreshMap = async () => {
+    if (!client || refreshingMap) return;
+    setRefreshingMap(true);
+    setFocusedMapCoords(null);
+    await loadClientData(client);
+    setRefreshingMap(false);
+    setMsg({ type: 'success', text: 'Live GPS location refreshed!' });
+  };
 
   useEffect(() => {
     const checkClient = async () => {
@@ -719,7 +735,7 @@ export default function ClientDashboardPage() {
           </div>
         )}
 
-        {/* MENU 2: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + ANONYMIZED LIVE FLEET MAP) */}
+        {/* MENU 2: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + ANONYMIZED LIVE FLEET MAP WITH REFRESH) */}
         {activeTab === 'monitoring' && (
           <div className="space-y-6">
             {/* Top 3 KPI Cards */}
@@ -785,7 +801,7 @@ export default function ClientDashboardPage() {
               </div>
             )}
 
-            {/* VIEW A: CLIENT'S ADVERTISEMENTS SUMMARY (CLICK TO OPEN DATE REPORT & MAP) */}
+            {/* VIEW A: CLIENT'S ADVERTISEMENTS SUMMARY */}
             {!reportVideo && monitoringSubView === 'ads' && (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
                 <div className="mb-4">
@@ -1003,7 +1019,7 @@ export default function ClientDashboardPage() {
                   )}
                 </div>
 
-                {/* Split Layout: Left = Date-Wise Count Table | Right = Location Pin Map */}
+                {/* Split Layout: Left = Date-Wise Count Table | Right = Location Pin Map with Refresh */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 overflow-x-auto">
                     <h4 className="font-bold text-sm text-white mb-3">
@@ -1063,16 +1079,28 @@ export default function ClientDashboardPage() {
                   </div>
 
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-bold text-emerald-400 flex items-center gap-1.5">
-                        <Navigation className="w-4 h-4" /> Playback Location Pin: {activeReportPin.label}
+                        <Navigation className="w-4 h-4" /> {activeReportPin.label}
                       </span>
-                      <span className="font-mono text-slate-400">
-                        {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-400">
+                          {Number(activeReportPin.lat).toFixed(5)}, {Number(activeReportPin.lng).toFixed(5)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRefreshMap}
+                          disabled={refreshingMap}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                          {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                        </button>
+                      </div>
                     </div>
                     <div className="flex-1 min-h-[320px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
                       <iframe
+                        key={`${activeReportPin.lat}-${activeReportPin.lng}`}
                         title="Client Ad Playback Map"
                         width="100%"
                         height="100%"
@@ -1091,7 +1119,7 @@ export default function ClientDashboardPage() {
               </div>
             )}
 
-            {/* VIEW C: ANONYMIZED LIVE FLEET VIEW (NO DRIVER NAME, NO CONTACT, NO VEHICLE NO) */}
+            {/* VIEW C: ANONYMIZED LIVE FLEET VIEW WITH REFRESH BUTTON */}
             {!reportVideo && monitoringSubView === 'live_map' && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
@@ -1133,20 +1161,32 @@ export default function ClientDashboardPage() {
                 </div>
 
                 <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-sky-400 flex items-center gap-1.5">
                       <MapPin className="w-4 h-4" />
                       {selectedLivePin
                         ? `Live Pin: ${selectedLivePin.label} (${client.city})`
                         : `Live Fleet Map — ${client.city}`}
                     </span>
-                    <span className="font-mono text-slate-400">
-                      {Number(selectedLivePin?.lat || cityFleetPins[0]?.lat || 23.1765).toFixed(5)},{' '}
-                      {Number(selectedLivePin?.lng || cityFleetPins[0]?.lng || 75.7885).toFixed(5)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-slate-400">
+                        {Number(selectedLivePin?.lat || cityFleetPins[0]?.lat || 23.1765).toFixed(5)},{' '}
+                        {Number(selectedLivePin?.lng || cityFleetPins[0]?.lng || 75.7885).toFixed(5)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRefreshMap}
+                        disabled={refreshingMap}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                        {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                      </button>
+                    </div>
                   </div>
                   <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
                     <iframe
+                      key={`${selectedLivePin?.id || cityFleetPins[0]?.id}-${selectedLivePin?.lat || cityFleetPins[0]?.lat}-${selectedLivePin?.lng || cityFleetPins[0]?.lng}`}
                       title="Live City Fleet Map"
                       width="100%"
                       height="100%"

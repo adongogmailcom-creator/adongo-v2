@@ -1,28 +1,43 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import AuthNav from '@/components/AuthNav';
 import { Building2, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Turnstile } from '@marsidev/react-turnstile';
 
 export default function FranchiseLoginPage() {
   const router = useRouter();
+  const turnstileRef = useRef(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
   const [message, setMessage] = useState({ type: '', text: '' });
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (!captchaToken) {
+      setMessage({ type: 'error', text: 'Please complete the security captcha first.' });
+      return;
+    }
+
     setLoading(true);
     setMessage({ type: '', text: '' });
 
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+      options: { captchaToken },
+    });
+
     if (error) {
       setMessage({ type: 'error', text: error.message });
       setLoading(false);
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -36,6 +51,8 @@ export default function FranchiseLoginPage() {
       await supabase.auth.signOut();
       setMessage({ type: 'error', text: 'This account is not registered as a Franchise Partner.' });
       setLoading(false);
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -43,6 +60,8 @@ export default function FranchiseLoginPage() {
       await supabase.auth.signOut();
       setMessage({ type: 'error', text: 'Your Franchise account is pending Admin approval.' });
       setLoading(false);
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -50,6 +69,8 @@ export default function FranchiseLoginPage() {
       await supabase.auth.signOut();
       setMessage({ type: 'error', text: `Account ${profile.status}. Please contact Admin (info@adongo.store).` });
       setLoading(false);
+      setCaptchaToken('');
+      turnstileRef.current?.reset();
       return;
     }
 
@@ -61,11 +82,20 @@ export default function FranchiseLoginPage() {
       setMessage({ type: 'error', text: 'Please enter your Email first.' });
       return;
     }
+    if (!captchaToken) {
+      setMessage({ type: 'error', text: 'Please verify the captcha before resetting password.' });
+      return;
+    }
+
     setLoading(true);
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${window.location.origin}/franchise-login`,
+      captchaToken,
     });
     setLoading(false);
+    setCaptchaToken('');
+    turnstileRef.current?.reset();
+
     setMessage(
       error
         ? { type: 'error', text: error.message }
@@ -128,9 +158,20 @@ export default function FranchiseLoginPage() {
               </div>
             </div>
 
+            <div className="flex justify-center pt-1">
+              <Turnstile
+                ref={turnstileRef}
+                siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+                onSuccess={(token) => setCaptchaToken(token)}
+                onExpire={() => setCaptchaToken('')}
+                onError={() => setCaptchaToken('')}
+                options={{ theme: 'dark' }}
+              />
+            </div>
+
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !captchaToken}
               className="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
