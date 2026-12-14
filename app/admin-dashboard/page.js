@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import DashboardNav from '@/components/DashboardNav';
+import DeviceControlPanel from '@/components/DeviceControlPanel';
 import {
   Video,
   Megaphone,
@@ -393,6 +394,17 @@ export default function AdminDashboardPage() {
       label: reportClientVideo?.shopName || 'Location Pin',
     };
   }, [focusedMapCoords, filteredReportLogs, reportClientVideo]);
+
+  // Active Device for Live Fleet Control Panel
+  const activeControlDevice = useMemo(() => {
+    const raw = selectedLiveDevice || filteredDevices[0] || null;
+    if (!raw) return null;
+    return {
+      ...raw,
+      owner_phone: raw.owner_phone || raw.owner_contact || '',
+      vehicle_number: raw.vehicle_number || raw.vehicle_no || '',
+    };
+  }, [selectedLiveDevice, filteredDevices]);
 
   // Helper: Get Browser GPS for Geo-Fence Pin
   const handleUseCurrentGps = () => {
@@ -1483,7 +1495,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* TAB 6: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + LIVE FLEET MAP WITH REFRESH) */}
+        {/* TAB 6: MONITORING (PROOF-OF-PLAY REPORT + 1-DAY TIME BAR + LIVE FLEET MAP WITH REFRESH & DEVICE CONTROL) */}
         {activeTab === 'monitoring' && (
           <div className="space-y-5">
             {/* Top 4 KPI Cards */}
@@ -1887,100 +1899,111 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {/* VIEW C: LIVE FLEET VIEW (ALL AUTOS WITH REFRESH BUTTON) */}
+            {/* VIEW C: LIVE FLEET VIEW (ALL AUTOS WITH REFRESH BUTTON & DEVICE CONTROL PANEL) */}
             {!reportClientVideo && monitoringSubView === 'live_map' && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="font-bold text-sm text-emerald-400 flex items-center gap-2">
-                    <Radio className="w-4 h-4" /> Fleet Autos ({filteredDevices.length})
-                  </h3>
-                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto">
-                    {filteredDevices.map((d) => {
-                      const dLastLog = playLogs.find((l) => l.device_id === d.id || l.device_id === d.device_code);
-                      const dLat = d.lat || dLastLog?.lat || 23.1765;
-                      const dLng = d.lng || dLastLog?.lng || 75.7885;
-                      const isSelected = selectedLiveDevice?.id === d.id;
-                      return (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                    <h3 className="font-bold text-sm text-emerald-400 flex items-center gap-2">
+                      <Radio className="w-4 h-4" /> Fleet Autos ({filteredDevices.length})
+                    </h3>
+                    <div className="space-y-2.5 max-h-[380px] overflow-y-auto">
+                      {filteredDevices.map((d) => {
+                        const dLastLog = playLogs.find((l) => l.device_id === d.id || l.device_id === d.device_code);
+                        const dLat = d.lat || dLastLog?.lat || 23.1765;
+                        const dLng = d.lng || dLastLog?.lng || 75.7885;
+                        const isSelected = activeControlDevice?.id === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => setSelectedLiveDevice({ ...d, lat: dLat, lng: dLng })}
+                            className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-amber-500/15 border-amber-400'
+                                : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-sm text-white">
+                                {d.vehicle_number || d.vehicle_no || d.device_code} ({d.city})
+                              </span>
+                              <span
+                                className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
+                                  d.status === 'active'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {d.status}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 mt-1">
+                              Driver: {d.owner_name || '-'} • {d.owner_phone || d.owner_contact || '-'}
+                            </p>
+                            <p className="text-[11px] font-mono text-amber-400 mt-1">
+                              GPS: {Number(dLat).toFixed(4)}, {Number(dLng).toFixed(4)}
+                            </p>
+                          </button>
+                        );
+                      })}
+                      {filteredDevices.length === 0 && (
+                        <p className="text-xs text-slate-400 py-6 text-center">No devices found.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-amber-400 flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4" />
+                        {activeControlDevice
+                          ? `Live Pin: ${activeControlDevice.vehicle_number || activeControlDevice.device_code} (${activeControlDevice.city} • ${activeControlDevice.owner_name || 'Owner'})`
+                          : `Live Fleet Map — ${cityFilter === 'ALL_INDIA' ? 'All India' : cityFilter}`}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-400">
+                          {Number(activeControlDevice?.lat || 23.1765).toFixed(5)},{' '}
+                          {Number(activeControlDevice?.lng || 75.7885).toFixed(5)}
+                        </span>
                         <button
-                          key={d.id}
                           type="button"
-                          onClick={() => setSelectedLiveDevice({ ...d, lat: dLat, lng: dLng })}
-                          className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
-                            isSelected
-                              ? 'bg-amber-500/15 border-amber-400'
-                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                          }`}
+                          onClick={handleRefreshMap}
+                          disabled={refreshingMap}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-sm text-white">
-                              {d.vehicle_no || d.device_code} ({d.city})
-                            </span>
-                            <span
-                              className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
-                                d.status === 'active'
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-slate-800 text-slate-400'
-                              }`}
-                            >
-                              {d.status}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-400 mt-1">
-                            Driver: {d.owner_name || '-'} • {d.owner_contact || '-'}
-                          </p>
-                          <p className="text-[11px] font-mono text-amber-400 mt-1">
-                            GPS: {Number(dLat).toFixed(4)}, {Number(dLng).toFixed(4)}
-                          </p>
+                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                          {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
                         </button>
-                      );
-                    })}
-                    {filteredDevices.length === 0 && (
-                      <p className="text-xs text-slate-400 py-6 text-center">No devices found.</p>
-                    )}
+                      </div>
+                    </div>
+                    <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                      <iframe
+                        key={`${activeControlDevice?.id}-${activeControlDevice?.lat}-${activeControlDevice?.lng}`}
+                        title="Live Admin Fleet Map"
+                        width="100%"
+                        height="100%"
+                        className="min-h-[380px]"
+                        src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                          Number(activeControlDevice?.lng || 75.7885) - 0.015
+                        }%2C${Number(activeControlDevice?.lat || 23.1765) - 0.015}%2C${
+                          Number(activeControlDevice?.lng || 75.7885) + 0.015
+                        }%2C${Number(activeControlDevice?.lat || 23.1765) + 0.015}&layer=mapnik&marker=${
+                          activeControlDevice?.lat || 23.1765
+                        }%2C${activeControlDevice?.lng || 75.7885}`}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-amber-400 flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4" />
-                      {selectedLiveDevice
-                        ? `Live Pin: ${selectedLiveDevice.vehicle_no} (${selectedLiveDevice.city} • ${selectedLiveDevice.owner_name})`
-                        : `Live Fleet Map — ${cityFilter === 'ALL_INDIA' ? 'All India' : cityFilter}`}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-slate-400">
-                        {Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765).toFixed(5)},{' '}
-                        {Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885).toFixed(5)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleRefreshMap}
-                        disabled={refreshingMap}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
-                        {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
-                    <iframe
-                      key={`${selectedLiveDevice?.id || filteredDevices[0]?.id}-${selectedLiveDevice?.lat || filteredDevices[0]?.lat}-${selectedLiveDevice?.lng || filteredDevices[0]?.lng}`}
-                      title="Live Admin Fleet Map"
-                      width="100%"
-                      height="100%"
-                      className="min-h-[380px]"
-                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-                        Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885) - 0.015
-                      }%2C${Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765) - 0.015}%2C${
-                        Number(selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885) + 0.015
-                      }%2C${Number(selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765) + 0.015}&layer=mapnik&marker=${
-                        selectedLiveDevice?.lat || filteredDevices[0]?.lat || 23.1765
-                      }%2C${selectedLiveDevice?.lng || filteredDevices[0]?.lng || 75.7885}`}
-                    />
-                  </div>
-                </div>
+                {/* DEVICE CONTROL PANEL (OWNER DETAILS, VOLUME +/- & REMOTE REBOOT/SHUTDOWN) */}
+                {activeControlDevice && (
+                  <DeviceControlPanel
+                    key={activeControlDevice.id}
+                    device={activeControlDevice}
+                    onUpdate={loadAllData}
+                  />
+                )}
               </div>
             )}
           </div>

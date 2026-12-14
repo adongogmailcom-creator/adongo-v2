@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '@/lib/supabase';
 import DashboardNav from '@/components/DashboardNav';
+import DeviceControlPanel from '@/components/DeviceControlPanel';
 import {
   MonitorSmartphone,
   QrCode,
@@ -334,6 +335,17 @@ export default function FranchiseDashboardPage() {
     };
   }, [focusedMapCoords, filteredReportLogs, reportClientVideo, franchise]);
 
+  // Active Device for Live Fleet Control Panel
+  const activeControlDevice = useMemo(() => {
+    const raw = selectedLiveDevice || devices[0] || null;
+    if (!raw) return null;
+    return {
+      ...raw,
+      owner_phone: raw.owner_phone || raw.owner_contact || '',
+      vehicle_number: raw.vehicle_number || raw.vehicle_no || '',
+    };
+  }, [selectedLiveDevice, devices]);
+
   // --- 1. DEVICE CONFIGURE HANDLERS ---
   const handleStartAddDevice = () => {
     if (devices.length >= (franchise?.approved_devices || 0)) {
@@ -375,14 +387,19 @@ export default function FranchiseDashboardPage() {
     const franchiseDisplayName =
       franchise.business_name || franchise.full_name || `${franchise.city} Franchise`;
 
+    const cleanVehicle = deviceForm.vehicle_no.trim().toUpperCase();
+    const cleanOwner = deviceForm.owner_name.trim();
+
     const { error } = await supabase.from('devices').insert({
       device_code: token,
       pairing_token: token,
       franchise_id: franchise.id,
       city: franchise.city,
-      vehicle_no: deviceForm.vehicle_no.trim().toUpperCase(),
-      owner_name: deviceForm.owner_name.trim(),
+      vehicle_no: cleanVehicle,
+      vehicle_number: cleanVehicle,
+      owner_name: cleanOwner,
       owner_contact: cleanPhone,
+      owner_phone: cleanPhone,
       kiosk_pin: cleanPin,
       status: 'inactive',
       last_ping: new Date().toISOString(),
@@ -850,7 +867,7 @@ export default function FranchiseDashboardPage() {
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead className="text-slate-400 border-b border-slate-800">
                   <tr>
-                    <th className="py-2">Device ID (Click for Health &amp; Map)</th>
+                    <th className="py-2">Device ID (Click for Health &amp; Control)</th>
                     <th className="py-2">City Name</th>
                     <th className="py-2">Vehicle No.</th>
                     <th className="py-2">Status</th>
@@ -869,7 +886,7 @@ export default function FranchiseDashboardPage() {
                         </button>
                       </td>
                       <td className="py-2.5">{d.city}</td>
-                      <td className="py-2.5">{d.vehicle_no}</td>
+                      <td className="py-2.5">{d.vehicle_number || d.vehicle_no}</td>
                       <td className="py-2.5">
                         <span
                           className={`uppercase text-xs font-bold ${
@@ -922,83 +939,92 @@ export default function FranchiseDashboardPage() {
             </div>
 
             {selectedDevice && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-slate-900 border border-sky-500/40 rounded-2xl p-5">
-                <div className="space-y-3 text-sm">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-base font-bold text-sky-400">
-                      Device Health: {selectedDevice.device_code}
-                    </h3>
-                    <button
-                      onClick={() => setSelectedDevice(null)}
-                      className="text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-slate-900 border border-sky-500/40 rounded-2xl p-5">
+                  <div className="space-y-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-base font-bold text-sky-400">
+                        Device Health: {selectedDevice.device_code}
+                      </h3>
+                      <button
+                        onClick={() => setSelectedDevice(null)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+                    <p><strong>Vehicle No.:</strong> {selectedDevice.vehicle_number || selectedDevice.vehicle_no}</p>
+                    <p><strong>Owner Name:</strong> {selectedDevice.owner_name}</p>
+                    <p>
+                      <strong>Owner Contact:</strong>{' '}
+                      <a
+                        href={`https://wa.me/91${selectedDevice.owner_phone || selectedDevice.owner_contact}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-4 h-4" /> {selectedDevice.owner_phone || selectedDevice.owner_contact}
+                      </a>
+                    </p>
+                    <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
+                        <Wifi className={selectedDevice.wifi_status ? 'text-emerald-400' : 'text-rose-400'} />
+                        <span>Wi-Fi: {selectedDevice.wifi_status ? 'ON' : 'OFF'}</span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
+                        <Bluetooth className={selectedDevice.bluetooth_status ? 'text-sky-400' : 'text-rose-400'} />
+                        <span>Bluetooth: {selectedDevice.bluetooth_status ? 'ON' : 'OFF'}</span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
+                        <Battery className="text-emerald-400" />
+                        <span>Battery: {selectedDevice.battery_level ?? 0}%</span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
+                        <KeyRound className="text-amber-400" />
+                        <span>Kiosk PIN: {selectedDevice.kiosk_pin}</span>
+                      </div>
+                    </div>
                   </div>
-                  <p><strong>Vehicle No.:</strong> {selectedDevice.vehicle_no}</p>
-                  <p><strong>Owner Name:</strong> {selectedDevice.owner_name}</p>
-                  <p>
-                    <strong>Owner Contact:</strong>{' '}
-                    <a
-                      href={`https://wa.me/91${selectedDevice.owner_contact}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-emerald-400 hover:underline inline-flex items-center gap-1"
-                    >
-                      <MessageCircle className="w-4 h-4" /> {selectedDevice.owner_contact}
-                    </a>
-                  </p>
-                  <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
-                      <Wifi className={selectedDevice.wifi_status ? 'text-emerald-400' : 'text-rose-400'} />
-                      <span>Wi-Fi: {selectedDevice.wifi_status ? 'ON' : 'OFF'}</span>
+
+                  <div className="flex flex-col space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-sky-400 flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5" /> Live Device Location ({Number(selectedDevice.lat || 23.1765).toFixed(4)}, {Number(selectedDevice.lng || 75.7885).toFixed(4)})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRefreshMap}
+                        disabled={refreshingMap}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                        {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
+                      </button>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
-                      <Bluetooth className={selectedDevice.bluetooth_status ? 'text-sky-400' : 'text-rose-400'} />
-                      <span>Bluetooth: {selectedDevice.bluetooth_status ? 'ON' : 'OFF'}</span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
-                      <Battery className="text-emerald-400" />
-                      <span>Battery: {selectedDevice.battery_level ?? 0}%</span>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
-                      <KeyRound className="text-amber-400" />
-                      <span>Kiosk PIN: {selectedDevice.kiosk_pin}</span>
+                    <div className="rounded-xl overflow-hidden border border-slate-800 min-h-[260px] bg-slate-950">
+                      <iframe
+                        key={`${selectedDevice.id}-${selectedDevice.lat}-${selectedDevice.lng}`}
+                        title="OpenStreetMap Live Location"
+                        width="100%"
+                        height="260"
+                        src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                          Number(selectedDevice.lng || 75.7885) - 0.01
+                        }%2C${Number(selectedDevice.lat || 23.1765) - 0.01}%2C${
+                          Number(selectedDevice.lng || 75.7885) + 0.01
+                        }%2C${Number(selectedDevice.lat || 23.1765) + 0.01}&layer=mapnik&marker=${
+                          selectedDevice.lat || 23.1765
+                        }%2C${selectedDevice.lng || 75.7885}`}
+                      />
                     </div>
                   </div>
                 </div>
 
-                <div className="flex flex-col space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-sky-400 flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5" /> Live Device Location ({Number(selectedDevice.lat || 23.1765).toFixed(4)}, {Number(selectedDevice.lng || 75.7885).toFixed(4)})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleRefreshMap}
-                      disabled={refreshingMap}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
-                      {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
-                    </button>
-                  </div>
-                  <div className="rounded-xl overflow-hidden border border-slate-800 min-h-[260px] bg-slate-950">
-                    <iframe
-                      key={`${selectedDevice.id}-${selectedDevice.lat}-${selectedDevice.lng}`}
-                      title="OpenStreetMap Live Location"
-                      width="100%"
-                      height="260"
-                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-                        Number(selectedDevice.lng || 75.7885) - 0.01
-                      }%2C${Number(selectedDevice.lat || 23.1765) - 0.01}%2C${
-                        Number(selectedDevice.lng || 75.7885) + 0.01
-                      }%2C${Number(selectedDevice.lat || 23.1765) + 0.01}&layer=mapnik&marker=${
-                        selectedDevice.lat || 23.1765
-                      }%2C${selectedDevice.lng || 75.7885}`}
-                    />
-                  </div>
-                </div>
+                {/* DEVICE CONTROL PANEL (OWNER DETAILS, VOLUME +/- & REMOTE REBOOT/SHUTDOWN) */}
+                <DeviceControlPanel
+                  key={selectedDevice.id}
+                  device={selectedDevice}
+                  onUpdate={() => loadCityData(franchise)}
+                />
               </div>
             )}
           </div>
@@ -1030,7 +1056,7 @@ export default function FranchiseDashboardPage() {
                       }}
                       className="accent-sky-500"
                     />
-                    <span className="font-mono text-sky-300">{d.device_code}</span> ({d.vehicle_no})
+                    <span className="font-mono text-sky-300">{d.device_code}</span> ({d.vehicle_number || d.vehicle_no})
                   </label>
                 ))}
               </div>
@@ -1082,7 +1108,7 @@ export default function FranchiseDashboardPage() {
                                   onChange={() => handleToggleGroupMember(g.id, d.id)}
                                   className="accent-emerald-500"
                                 />
-                                <span className="font-mono text-sky-400">{d.device_code}</span> — {d.vehicle_no}
+                                <span className="font-mono text-sky-400">{d.device_code}</span> — {d.vehicle_number || d.vehicle_no}
                               </label>
                             );
                           })}
@@ -1638,7 +1664,7 @@ export default function FranchiseDashboardPage() {
           </div>
         )}
 
-        {/* TAB 7: MONITORING (PROOF-OF-PLAY STATEMENT + 1-DAY TIME BAR + LIVE FLEET MAP) */}
+        {/* TAB 7: MONITORING (PROOF-OF-PLAY STATEMENT + 1-DAY TIME BAR + LIVE FLEET MAP & DEVICE CONTROL) */}
         {activeTab === 'monitoring' && (
           <div className="space-y-5">
             {/* Top 4 KPI Cards */}
@@ -2031,100 +2057,113 @@ export default function FranchiseDashboardPage() {
               </div>
             )}
 
-            {/* VIEW C: LIVE FLEET MAP TAB (ALL CITY AUTOS & LIVE PINS + REFRESH BUTTON) */}
+            {/* VIEW C: LIVE FLEET MAP TAB (ALL CITY AUTOS, LIVE PINS & DEVICE CONTROL) */}
             {!reportClientVideo && monitoringSubView === 'live_map' && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Left List of City Autos */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="font-bold text-sm text-emerald-400 flex items-center gap-2">
-                    <Radio className="w-4 h-4" /> Active Autos in {franchise.city} ({devices.length})
-                  </h3>
-                  <div className="space-y-2.5 max-h-[380px] overflow-y-auto">
-                    {devices.map((d) => {
-                      const dLastLog = playLogs.find((l) => l.device_id === d.id || l.device_id === d.device_code);
-                      const dLat = d.lat || dLastLog?.lat || 23.1765;
-                      const dLng = d.lng || dLastLog?.lng || 75.7885;
-                      const isSelected = selectedLiveDevice?.id === d.id;
-                      return (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Left List of City Autos */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                    <h3 className="font-bold text-sm text-emerald-400 flex items-center gap-2">
+                      <Radio className="w-4 h-4" /> Active Autos in {franchise.city} ({devices.length})
+                    </h3>
+                    <div className="space-y-2.5 max-h-[380px] overflow-y-auto">
+                      {devices.map((d) => {
+                        const dLastLog = playLogs.find((l) => l.device_id === d.id || l.device_id === d.device_code);
+                        const dLat = d.lat || dLastLog?.lat || 23.1765;
+                        const dLng = d.lng || dLastLog?.lng || 75.7885;
+                        const isSelected = activeControlDevice?.id === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => setSelectedLiveDevice({ ...d, lat: dLat, lng: dLng })}
+                            className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-sky-500/15 border-sky-400'
+                                : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-sm text-white">
+                                {d.vehicle_number || d.vehicle_no || d.device_code}
+                              </span>
+                              <span
+                                className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
+                                  d.status === 'active'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {d.status}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 mt-1">
+                              Driver: {d.owner_name || '-'} • {d.device_code}
+                            </p>
+                            <p className="text-[11px] font-mono text-sky-400 mt-1">
+                              GPS: {Number(dLat).toFixed(4)}, {Number(dLng).toFixed(4)}
+                            </p>
+                          </button>
+                        );
+                      })}
+                      {devices.length === 0 && (
+                        <p className="text-xs text-slate-400 py-6 text-center">No devices paired in {franchise.city}.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right Live Map */}
+                  <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-sky-400 flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4" />
+                        {activeControlDevice
+                          ? `Live Pin: ${activeControlDevice.vehicle_number || activeControlDevice.device_code} (${activeControlDevice.owner_name || 'Owner'})`
+                          : `Live Fleet Map — ${franchise.city}`}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-400">
+                          {Number(activeControlDevice?.lat || 23.1765).toFixed(5)},{' '}
+                          {Number(activeControlDevice?.lng || 75.7885).toFixed(5)}
+                        </span>
                         <button
-                          key={d.id}
                           type="button"
-                          onClick={() => setSelectedLiveDevice({ ...d, lat: dLat, lng: dLng })}
-                          className={`w-full text-left p-3.5 rounded-xl border transition cursor-pointer ${
-                            isSelected
-                              ? 'bg-sky-500/15 border-sky-400'
-                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                          }`}
+                          onClick={handleRefreshMap}
+                          disabled={refreshingMap}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-sm text-white">{d.vehicle_no || d.device_code}</span>
-                            <span
-                              className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full ${
-                                d.status === 'active'
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-slate-800 text-slate-400'
-                              }`}
-                            >
-                              {d.status}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-400 mt-1">
-                            Driver: {d.owner_name || '-'} • {d.device_code}
-                          </p>
-                          <p className="text-[11px] font-mono text-sky-400 mt-1">
-                            GPS: {Number(dLat).toFixed(4)}, {Number(dLng).toFixed(4)}
-                          </p>
+                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
+                          {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
                         </button>
-                      );
-                    })}
-                    {devices.length === 0 && (
-                      <p className="text-xs text-slate-400 py-6 text-center">No devices paired in {franchise.city}.</p>
-                    )}
+                      </div>
+                    </div>
+                    <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                      <iframe
+                        key={`${activeControlDevice?.id}-${activeControlDevice?.lat}-${activeControlDevice?.lng}`}
+                        title="Live City Fleet Map"
+                        width="100%"
+                        height="100%"
+                        className="min-h-[380px]"
+                        src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                          Number(activeControlDevice?.lng || 75.7885) - 0.015
+                        }%2C${Number(activeControlDevice?.lat || 23.1765) - 0.015}%2C${
+                          Number(activeControlDevice?.lng || 75.7885) + 0.015
+                        }%2C${Number(activeControlDevice?.lat || 23.1765) + 0.015}&layer=mapnik&marker=${
+                          activeControlDevice?.lat || 23.1765
+                        }%2C${activeControlDevice?.lng || 75.7885}`}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Right Live Map */}
-                <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-bold text-sky-400 flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4" />
-                      {selectedLiveDevice
-                        ? `Live Pin: ${selectedLiveDevice.vehicle_no} (${selectedLiveDevice.owner_name})`
-                        : `Live Fleet Map — ${franchise.city}`}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-slate-400">
-                        {Number(selectedLiveDevice?.lat || devices[0]?.lat || 23.1765).toFixed(5)},{' '}
-                        {Number(selectedLiveDevice?.lng || devices[0]?.lng || 75.7885).toFixed(5)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleRefreshMap}
-                        disabled={refreshingMap}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${refreshingMap ? 'animate-spin' : ''}`} />
-                        {refreshingMap ? 'Refreshing...' : 'Refresh Location'}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex-1 min-h-[380px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
-                    <iframe
-                      key={`${selectedLiveDevice?.id || devices[0]?.id}-${selectedLiveDevice?.lat || devices[0]?.lat}-${selectedLiveDevice?.lng || devices[0]?.lng}`}
-                      title="Live City Fleet Map"
-                      width="100%"
-                      height="100%"
-                      className="min-h-[380px]"
-                      src={`https://www.openstreetmap.org/export/embed.html?bbox=${
-                        Number(selectedLiveDevice?.lng || devices[0]?.lng || 75.7885) - 0.015
-                      }%2C${Number(selectedLiveDevice?.lat || devices[0]?.lat || 23.1765) - 0.015}%2C${
-                        Number(selectedLiveDevice?.lng || devices[0]?.lng || 75.7885) + 0.015
-                      }%2C${Number(selectedLiveDevice?.lat || devices[0]?.lat || 23.1765) + 0.015}&layer=mapnik&marker=${
-                        selectedLiveDevice?.lat || devices[0]?.lat || 23.1765
-                      }%2C${selectedLiveDevice?.lng || devices[0]?.lng || 75.7885}`}
-                    />
-                  </div>
-                </div>
+                {/* DEVICE CONTROL PANEL (OWNER DETAILS, VOLUME +/- & REMOTE REBOOT/SHUTDOWN) */}
+                {activeControlDevice && (
+                  <DeviceControlPanel
+                    key={activeControlDevice.id}
+                    device={activeControlDevice}
+                    onUpdate={() => loadCityData(franchise)}
+                  />
+                )}
               </div>
             )}
           </div>
