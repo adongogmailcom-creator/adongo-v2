@@ -84,8 +84,8 @@ export default function HomePage() {
               New Registration / Sign Up
             </Link>
             <a
-              href="/ADONGO-Kiosk-Player.apk"
-              download="ADONGO-Kiosk-Player.apk"
+              href="/ADONGO.kiosk.player.apk"
+              download="ADONGO.kiosk.player.apk"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-semibold transition cursor-pointer"
             >
               <Download className="w-4 h-4" />
@@ -112,8 +112,8 @@ export default function HomePage() {
         {/* Hero Download Button */}
         <div className="mt-6">
           <a
-            href="/ADONGO-Kiosk-Player.apk"
-            download="ADONGO-Kiosk-Player.apk"
+            href="/ADONGO.kiosk.player.apk"
+            download="ADONGO.kiosk.player.apk"
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold text-base shadow-lg transition cursor-pointer"
           >
             <Download className="w-5 h-5" />
